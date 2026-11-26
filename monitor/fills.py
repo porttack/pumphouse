@@ -16,7 +16,8 @@ from datetime import datetime
 
 FILL_MERGE_GAP_S = 600      # inflow episodes closer than this are one fill
 CLICK_BURST_GAP_S = 120     # clicks closer than this belong to one burst
-PURGE_MARGIN_S = 60         # a PURGE event this close to a fill counts as in it
+CLICK_WINDOW_MARGIN_S = 5   # clicks this close outside a fill window still count
+PURGE_MARGIN_S = 60        # a PURGE event this close to a fill counts as in it
 SNAP_MAX_AGE_S = 1800       # snapshot must be this near a fill to supply cars/tank
 
 
@@ -61,6 +62,12 @@ def _episodes(clicks: 'list[float]', bypass: 'list[dict]', windows) -> 'list[dic
     its duration runs from pressure going high to pressure going low (not just
     first click to last click). Bypass episodes keep their FFT flow bounds."""
     eps = []
+    # Only clicks inside a fill window are fill water (same rule as the snapshots).
+    # Without this, a burst that merely touches a window drags in the idle-noise
+    # clicks after a shutoff and bridges separate fills into one row.
+    if windows is not None:
+        clicks = [t for t in clicks
+                  if any(w[0] - CLICK_WINDOW_MARGIN_S <= t <= w[1] + CLICK_WINDOW_MARGIN_S for w in windows)]
     if clicks:
         s = prev = clicks[0]
         n = 1
