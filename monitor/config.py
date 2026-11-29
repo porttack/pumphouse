@@ -58,7 +58,7 @@ DOSING_TANK_CAPACITY_GALLONS = 15  # rated capacity (fill line sits below the ph
 # 1, consistent with the estimate having overstated consumption recently; see docs)
 # Revisit once the tank is physically re-measured against a fresh click count —
 # see docs/dosing-tank-calibration.md for the full derivation and how to redo it.
-DOSING_TANK_CHEM_GAL_PER_CLICK = 0.0000600
+DOSING_TANK_CHEM_GAL_PER_CLICK = 0.0000384
 
 # Extra safety margin applied on top of the fudge factor above when estimating
 # *current* depth (not applied when back-computing the fudge factor itself).
@@ -89,8 +89,14 @@ DOSING_TANK_CONSERVATIVE_MARGIN = 1.10
 # UPDATED 2026-11-08: owner read 20" (estimate said 18.5"). Re-anchored. Interval
 # 12 Oct -> 8 Nov implied ~0.000046 gal/click (22" anchor may have been ~0.5" high);
 # pooled into the rate (now 0.0000600) and margin cut 1.25 -> 1.10.
-DOSING_TANK_ANCHOR_DEPTH_IN = 20.0
-DOSING_TANK_ANCHOR_TS       = "2026-11-08T13:20:00"
+#
+# UPDATED 2026-11-28: camera read 18" (estimate said 16.0). Interval 8 Nov -> 28 Nov
+# implied ~0.000033 gal/click (2" / 46,275 clicks; camera +-0.5" => 0.000025-0.000041).
+# Rate has drifted down each interval (6.4e-5, 6.4e-5, 4.6e-5, 3.3e-5), so the rate is
+# now pooled over the two most recent intervals only (4+5: 3.06 gal / 79,745 clicks
+# = 0.0000384). Re-anchored to 18".
+DOSING_TANK_ANCHOR_DEPTH_IN = 18.0
+DOSING_TANK_ANCHOR_TS       = "2026-11-28T20:45:00"
 
 # Ambient Weather Configuration
 ENABLE_AMBIENT_WEATHER = True  # Enable Ambient Weather integration

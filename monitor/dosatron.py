@@ -16,6 +16,7 @@ Threshold is re-read from config.json every 30 s — no restart needed.
 
 import argparse
 import json
+import shutil
 import logging
 import os
 import signal
@@ -72,6 +73,10 @@ MAX_CYCLE_SECS    = 3600    # hard cap: 60 minutes
 POST_LOW_SECS     = 30      # keep recording after PRESSURE_LOW
 CYCLE_RETAIN_DAYS = 14
 CLIP_RETAIN_DAYS  = 14
+# One cycle recording per ISO week (the largest = longest) is moved here instead of
+# being deleted when it ages out of CYCLES_DIR, so detector behavior can be compared
+# across months (added 2026-11-28; raw audio used to vanish after 14 days).
+CYCLES_KEEP_SUBDIR = "cycles_keep"
 OPUS_BITRATE      = "24k"
 CONVERT_MIN_AGE   = 300        # don't convert WAVs younger than 5 min
 
@@ -100,6 +105,8 @@ DATA_DIR          = os.path.expanduser("~/.local/share/pumphouse/dosatron")
 CLIPS_DIR         = os.path.join(DATA_DIR, "clips")
 CYCLES_DIR        = os.path.join(DATA_DIR, "cycles")
 FLOW_CYCLES_DIR   = os.path.join(DATA_DIR, "flow_cycles")
+CYCLES_KEEP_DIR   = os.path.join(DATA_DIR, CYCLES_KEEP_SUBDIR)
+CLICK_PEAKS_FILE  = os.path.join(DATA_DIR, "click_peaks.csv")
 JSONL_FILE        = os.path.join(DATA_DIR, "detections.jsonl")
 CYCLES_JSONL      = os.path.join(DATA_DIR, "cycles.jsonl")
 FLOW_CYCLES_JSONL = os.path.join(DATA_DIR, "flow_cycles.jsonl")
@@ -131,6 +138,46 @@ except Exception:
 
 
 # ── public utility ─────────────────────────────────────────────────────────────
+
+def log_click_peak_counts(windows, snapshot_end_unix: float) -> None:
+    """Append one row per snapshot to click_peaks.csv: detections in the given
+    (start, end) windows split by logged peak. Lets us compare the noisy all-detections
+    count (threshold 2000) against louder ones (>=3500, >=5000) over time and against
+    tank/gallon ground truth. Never raises."""
+    try:
+        total = ge3500 = ge5000 = 0
+        wins = sorted(windows)
+        if wins:
+            lo, hi = wins[0][0], wins[-1][1]
+            starts = [w[0] for w in wins]
+            import bisect
+            with open(JSONL_FILE) as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        rec = json.loads(line)
+                        ts = datetime.fromisoformat(rec["ts"]).timestamp()
+                        peak = rec.get("peak", 0)
+                    except Exception:
+                        continue
+                    if ts < lo or ts > hi:
+                        continue
+                    i = bisect.bisect_right(starts, ts) - 1
+                    if i >= 0 and wins[i][0] <= ts <= wins[i][1]:
+                        total += 1
+                        ge3500 += peak >= 3500
+                        ge5000 += peak >= 5000
+        new = not os.path.exists(CLICK_PEAKS_FILE)
+        with open(CLICK_PEAKS_FILE, "a") as f:
+            if new:
+                f.write("timestamp,clicks_all,clicks_ge3500,clicks_ge5000\n")
+            f.write(f"{datetime.fromtimestamp(snapshot_end_unix).isoformat(timespec='seconds')},"
+                    f"{total},{ge3500},{ge5000}\n")
+    except Exception:
+        pass
+
 
 def count_clicks(start_unix: float, end_unix: float) -> int:
     """Count Dosatron detections between two Unix timestamps.
@@ -430,6 +477,7 @@ def _ensure_dirs():
     os.makedirs(CLIPS_DIR, exist_ok=True)
     os.makedirs(CYCLES_DIR, exist_ok=True)
     os.makedirs(FLOW_CYCLES_DIR, exist_ok=True)
+    os.makedirs(CYCLES_KEEP_DIR, exist_ok=True)
 
 
 def _write_pid():
@@ -680,6 +728,33 @@ def _convert_wav(wav_path, log) -> str | None:
         return None
 
 
+def _archive_weekly_cycle(path, log):
+    """Before an expiring cycle recording is deleted, keep it if it is the largest
+    one seen so far for its ISO week. Replaces a smaller keeper for the same week.
+    Skips in-progress/unconverted temp files. Never raises."""
+    try:
+        fn = os.path.basename(path)
+        if fn.endswith(".tmp") or not (fn.endswith(".ogg") or fn.endswith(".wav")):
+            return
+        week = datetime.fromtimestamp(os.path.getmtime(path)).strftime("%G-W%V")
+        os.makedirs(CYCLES_KEEP_DIR, exist_ok=True)
+        size = os.path.getsize(path)
+        # Compare like with like: a WAV is ~15x an OGG of the same length, so only
+        # OGGs compete on size; an unconverted WAV is kept only if the week is empty.
+        existing = [f for f in os.listdir(CYCLES_KEEP_DIR) if f.startswith(week + "_")]
+        if existing:
+            if not fn.endswith(".ogg"):
+                return
+            old = os.path.join(CYCLES_KEEP_DIR, existing[0])
+            if existing[0].endswith(".ogg") and os.path.getsize(old) >= size:
+                return
+            os.unlink(old)
+        shutil.move(path, os.path.join(CYCLES_KEEP_DIR, f"{week}_{fn}"))
+        log.info("Kept %s as weekly sample for %s", fn, week)
+    except Exception as exc:
+        log.warning("Weekly cycle archive failed for %s: %s", path, exc)
+
+
 def _cleanup_old_files(log):
     now = time.time()
     for directory, retain_days in [(CLIPS_DIR, CLIP_RETAIN_DAYS),
@@ -691,7 +766,10 @@ def _cleanup_old_files(log):
             path = os.path.join(directory, fn)
             try:
                 if os.path.getmtime(path) < cutoff:
-                    os.unlink(path)
+                    if directory == CYCLES_DIR:
+                        _archive_weekly_cycle(path, log)
+                    if os.path.exists(path):
+                        os.unlink(path)
                     removed += 1
             except OSError:
                 pass

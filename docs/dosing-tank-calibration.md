@@ -69,7 +69,11 @@ Interval 3  8/25 → 10/10 (21.5" → 17" on site):     4.5 in × 0.765 = 3.4425
 Pooled (2+3, retired 2026-11-08):                   7.65 gal / 119,456 clicks ≈ 0.0000640 gal/click
 Interval 4  10/12 → 11/8 (22" → 20" on site):       2.0 in × 0.765 = 1.53 gal / ~33,470 clicks ≈ 0.000046 gal/click
                                                     (22" anchor may have been ~0.5" high; plausible 0.000034–0.000057)
-Pooled (2+3+4, current):                            9.18 gal / ~152,926 clicks ≈ 0.0000600 gal/click
+Pooled (2+3+4, retired 2026-11-28):                 9.18 gal / ~152,926 clicks ≈ 0.0000600 gal/click
+Interval 5  11/8 → 11/28 (20" → 18" camera):        2.0 in × 0.765 = 1.53 gal /  46,275 clicks ≈ 0.000033 gal/click
+                                                    (camera ±0.5" → 0.000025–0.000041; estimate had read 16.0")
+Pooled (4+5, current):                              3.06 gal / 79,745 clicks ≈ 0.0000384 gal/click
+(rate drifted down every interval, so older intervals were dropped rather than averaged in)
 ```
 
 Interval 3 landed on interval 2's rate (0.0000639 vs 0.0000642), the
@@ -140,7 +144,7 @@ air pockets vs. a genuinely wrong ratio. Current running totals: 9.18 gal
 | `DOSING_TANK_DIAMETER_INCHES` | 15 | Estimated tank diameter |
 | `DOSING_TANK_GAL_PER_INCH` | 0.765 | Cylinder cross-section, gal/inch |
 | `DOSING_TANK_CAPACITY_GALLONS` | 15 | Rated capacity |
-| `DOSING_TANK_CHEM_GAL_PER_CLICK` | 0.0000600 | Empirical fudge factor, pooled over intervals 2+3+4 (see derivation above) |
+| `DOSING_TANK_CHEM_GAL_PER_CLICK` | 0.0000384 | Empirical fudge factor, pooled over intervals 4+5 (see derivation above) |
 | `DOSING_TANK_CONSERVATIVE_MARGIN` | 1.10 | Safety inflation applied to estimated consumption |
-| `DOSING_TANK_ANCHOR_DEPTH_IN` | 20.0 | Last physical reading (owner, 2026-11-08) |
-| `DOSING_TANK_ANCHOR_TS` | 2026-11-08T13:20:00 | Timestamp of that reading |
+| `DOSING_TANK_ANCHOR_DEPTH_IN` | 18.0 | Last reading (camera, 2026-11-28) |
+| `DOSING_TANK_ANCHOR_TS` | 2026-11-28T20:45:00 | Timestamp of that reading |

@@ -55,6 +55,7 @@ try:
         GALLONS_PER_CLICK as _DOSATRON_GPK,
         fill_summary_note as _fill_summary_note,
         sum_flow_seconds as _sum_bypass_flow_seconds,
+        log_click_peak_counts as _log_click_peak_counts,
     )
     _DOSATRON_SIGNAL_FILE = os.path.join(
         os.path.expanduser("~/.local/share/pumphouse/dosatron"), "pressure_signal.json"
@@ -69,6 +70,8 @@ except Exception:
         return ''
     def _sum_bypass_flow_seconds(start, end):  # type: ignore[misc]
         return 0.0
+    def _log_click_peak_counts(windows, snapshot_end_unix):  # type: ignore[misc]
+        return None
     _DOSATRON_GPK = 0.14
     _DOSATRON_SIGNAL_FILE = None
     _DOSATRON_PREDICTION_FILE = None
@@ -1584,6 +1587,8 @@ class SimplifiedMonitor:
                         _bypass_flow_secs,
                         snapshot_data['tank_gallons'],
                     )
+
+                    _log_click_peak_counts(snapshot_data['dosatron_windows'], current_time)
 
                     _record_bypass_calibration(
                         occupied_status=occupied_status,
