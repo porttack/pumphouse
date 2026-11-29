@@ -308,18 +308,23 @@ def run_todays_timelapse(start_dt=None, end_dt=None, frames_root=None):
     log.info(f"Capturing ~{expected} frames (1/{effective_interval}s, "
              f"{SLOWDOWN_FACTOR}x slowdown) for {duration//60} min")
 
-    cmd = [
-        'ffmpeg', '-y',
-        '-rtsp_transport', 'tcp',
-        '-probesize', '10000000',
-        '-analyzeduration', '10000000',
-        '-i', rtsp_url,
-        '-vf', (f'scale=iw:ih,fps=1/{effective_interval},crop=iw:ih-{CROP_BOTTOM}:0:0'
-                if CROP_BOTTOM > 0 else f'scale=iw:ih,fps=1/{effective_interval}'),
-        '-t', str(duration),
-        '-q:v', '2',
-        str(frames_dir / 'frame_%04d.jpg'),
-    ]
+    vf = (f'scale=iw:ih,fps=1/{effective_interval},crop=iw:ih-{CROP_BOTTOM}:0:0'
+          if CROP_BOTTOM > 0 else f'scale=iw:ih,fps=1/{effective_interval}')
+
+    def _build_cmd(start_number, remaining):
+        return [
+            'ffmpeg', '-y',
+            '-rtsp_transport', 'tcp',
+            '-timeout', '15000000',          # socket I/O timeout (us) so a dead stream errors out
+            '-probesize', '10000000',
+            '-analyzeduration', '10000000',
+            '-i', rtsp_url,
+            '-vf', vf,
+            '-t', str(int(remaining)),
+            '-q:v', '2',
+            '-start_number', str(start_number),
+            str(frames_dir / 'frame_%04d.jpg'),
+        ]
 
     def _run_preview():
         frames = sorted(frames_dir.glob('frame_*.jpg'))
@@ -327,22 +332,51 @@ def run_todays_timelapse(start_dt=None, end_dt=None, frames_root=None):
         assemble_timelapse(frames_dir, output)
 
     preview_threads = []
+    STALL_SECS = 300      # kill ffmpeg if no new frame for this long
+    STARTUP_GRACE = 120   # allow time to connect before stall checking
+    deadline = time.time() + duration + 60   # hard wall-clock limit
 
     try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         next_preview = time.time() + PREVIEW_INTERVAL
+        exit_code = None
+        while True:
+            n_frames = len(list(frames_dir.glob('frame_*.jpg')))
+            remaining = deadline - 60 - time.time()
+            if remaining < 30:
+                break
+            proc = subprocess.Popen(_build_cmd(n_frames + 1, remaining),
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            started = last_progress = time.time()
+            last_count = n_frames
 
-        # Poll until ffmpeg finishes; each preview runs in its own thread
-        # using a unique temp file, so triggers are never skipped
-        while proc.poll() is None:
-            time.sleep(5)
-            if time.time() >= next_preview:
-                t = threading.Thread(target=_run_preview, daemon=True)
-                t.start()
-                preview_threads.append(t)
-                next_preview = time.time() + PREVIEW_INTERVAL
+            # Poll until ffmpeg finishes; each preview runs in its own thread
+            # using a unique temp file, so triggers are never skipped
+            while proc.poll() is None:
+                time.sleep(5)
+                now_t = time.time()
+                count = len(list(frames_dir.glob('frame_*.jpg')))
+                if count != last_count:
+                    last_count, last_progress = count, now_t
+                stalled = (now_t - max(last_progress, started + STARTUP_GRACE)) > STALL_SECS \
+                    if now_t - started > STARTUP_GRACE else False
+                if stalled or now_t > deadline:
+                    log.error(f"ffmpeg {'stalled (no new frames for '+str(STALL_SECS)+'s)' if stalled else 'overran deadline'}"
+                              f" at {count} frames — killing")
+                    proc.kill()
+                    proc.wait()
+                    break
+                if now_t >= next_preview:
+                    t = threading.Thread(target=_run_preview, daemon=True)
+                    t.start()
+                    preview_threads.append(t)
+                    next_preview = now_t + PREVIEW_INTERVAL
 
-        exit_code = proc.returncode
+            exit_code = proc.returncode
+            if exit_code == 0 or time.time() > deadline - 60:
+                break
+            log.warning(f"ffmpeg exit={exit_code}; retrying in 10s to continue capture")
+            time.sleep(10)
+
         frames = sorted(frames_dir.glob('frame_*.jpg'))
         log.info(f"Capture done: {len(frames)} frames (ffmpeg exit={exit_code})")
 
