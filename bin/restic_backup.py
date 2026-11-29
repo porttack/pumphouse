@@ -60,7 +60,11 @@ GROUPS = [
     ('/var/backups', 'System package backups (/var/backups)'),
     ('/boot/firmware', 'Boot config (/boot/firmware)'),
 ]
-EXCLUDES = ['venv', '__pycache__', '.cache', 'node_modules', '*.pyc', '.git/objects/pack/tmp_*']
+EXCLUDES = ['venv', '__pycache__', '.cache', 'node_modules', '*.pyc', '.git/objects/pack/tmp_*',
+            # Dosatron audio is pruned after 14 days and churns the repo; the weekly
+            # keepers in dosatron/cycles_keep/ ARE backed up (different dir name).
+            str(HOME / '.local/share/pumphouse/dosatron/clips'),
+            str(HOME / '.local/share/pumphouse/dosatron/cycles')]
 KEEP = ['--keep-daily', '14', '--keep-weekly', '8', '--keep-monthly', '12']
 
 
