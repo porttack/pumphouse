@@ -439,6 +439,10 @@ class SimplifiedMonitor:
         # so we only ever count clicks the sensor doesn't yet reflect (no double-count).
         self._dos_est_gallons = None
         self._dos_est_base_time = None
+        # Windows when water could enter the tank (float not FULL, or override ON);
+        # estimate only counts clicks inside these.
+        self._dos_inflow_windows: list = []
+        self._dos_inflow_open_start: float | None = None
 
         # Override auto-on control
         self.override_on_threshold = OVERRIDE_ON_THRESHOLD
@@ -1753,9 +1757,33 @@ class SimplifiedMonitor:
                 #
                 # The estimate is also written to DOS_ESTIMATE_FILE every cycle so the web server can
                 # display a live-updating tank level between sensor reads.
+                # Only count clicks while water can actually enter the tank: the float valve is
+                # open (float not FULL — the tank opens it itself) OR the Pi's supply override
+                # is ON (bypasses the float). Valve closed AND float FULL => no inflow, so any
+                # audio detections then are noise and must not inflate the estimate.
+                try:
+                    _inflow_open = (self.state.float_state != FLOAT_STATE_FULL or
+                                    self.get_relay_status().get('supply_override') == 'ON')
+                except Exception:
+                    _inflow_open = True  # unknown => assume open (errs toward earlier shutoff)
+                if _inflow_open:
+                    if self._dos_inflow_open_start is None:
+                        self._dos_inflow_open_start = current_time
+                elif self._dos_inflow_open_start is not None:
+                    self._dos_inflow_windows.append((self._dos_inflow_open_start, current_time))
+                    self._dos_inflow_open_start = None
                 _since_gal = 0.0
                 if self._dos_est_base_time is not None:
-                    _since_clicks = _count_dosatron_clicks(self._dos_est_base_time, current_time)
+                    # Drop windows that ended before the last sensor reading (already reflected in it).
+                    self._dos_inflow_windows = [w for w in self._dos_inflow_windows
+                                                if w[1] > self._dos_est_base_time]
+                    _wins = list(self._dos_inflow_windows)
+                    if self._dos_inflow_open_start is not None:
+                        _wins.append((self._dos_inflow_open_start, current_time))
+                    _since_clicks = sum(
+                        _count_dosatron_clicks(ws, we)
+                        for ws, we in _intersect_windows(_wins, [(self._dos_est_base_time, current_time)])
+                    )
                     _since_gal = round(_since_clicks * _DOSATRON_GPK, 2)
 
                 if self._dos_est_gallons is not None:
