@@ -735,7 +735,18 @@ class SimplifiedMonitor:
 
         # Log initial state
         self.log_state_event('INIT', 'System startup')
-        
+
+        # Watch for internet/power outages >= 45 min; event + email when internet returns.
+        def _notify_outage(subject, body):
+            send_notification(title=subject, message=body, priority='high',
+                              tags=['satellite'], click_url=DASHBOARD_URL, debug=self.debug)
+            send_email_notification(subject=subject, message=body, priority='high',
+                                    dashboard_url=DASHBOARD_URL,
+                                    chart_url=f"{DASHBOARD_URL}api/epaper.jpg?tenant=no",
+                                    debug=self.debug, include_status=True)
+        from monitor import connectivity
+        connectivity.start(self.log_state_event, _notify_outage, debug=self.debug)
+
         # Initialize snapshot timing
         self.next_snapshot_time = get_next_snapshot_time(
             time.time(),

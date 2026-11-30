@@ -34,6 +34,7 @@ All events are appended to `~/.local/share/pumphouse/events.csv` with columns:
 | `FLOAT_FULL` | poll.py | Float sensor changed to FULL — tank topped off |
 | `TANK_LEVEL` | poll.py | Tank level reading changed by more than 0.1 gal; notes show delta (e.g. `Changed by +35.0 gal`) |
 | `TANK_OUTAGE_RECOVERY` | poll.py | Tank sensor data recovered after a read-failure gap |
+| `INTERNET_RESTORED` | connectivity.py | Internet back after a 45+ min outage; notes give internet and (if the Pi lost power) power outage start/end times |
 
 ---
 
