@@ -22,6 +22,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 import wave
 from collections import deque
@@ -712,7 +713,7 @@ def _convert_wav(wav_path, log) -> str | None:
     ogg_path = wav_path.rsplit(".", 1)[0] + ".ogg"
     try:
         result = subprocess.run(
-            ["ffmpeg", "-y", "-i", wav_path,
+            ["nice", "-n", "19", "ffmpeg", "-y", "-i", wav_path,
              "-c:a", "libopus", "-b:a", OPUS_BITRATE, ogg_path],
             capture_output=True, timeout=600,
         )
@@ -730,6 +731,26 @@ def _convert_wav(wav_path, log) -> str | None:
         if os.path.exists(ogg_path):
             os.unlink(ogg_path)
         return None
+
+
+_cleanup_lock = threading.Lock()
+
+
+def _start_cleanup(log):
+    """Run _cleanup_old_files in a background daemon thread so the audio loop keeps
+    reading. Converting a backlog of WAVs to Opus took minutes, during which the
+    listener was deaf (missed a fill on 2026-12-22). ffmpeg runs under nice. Skips if
+    a previous run is still going."""
+    def _run():
+        if not _cleanup_lock.acquire(blocking=False):
+            return
+        try:
+            _cleanup_old_files(log)
+        except Exception as exc:
+            log.warning("Background cleanup failed: %s", exc)
+        finally:
+            _cleanup_lock.release()
+    threading.Thread(target=_run, name="cleanup", daemon=True).start()
 
 
 def _archive_weekly_cycle(path, log):
@@ -1152,7 +1173,7 @@ def listen(cli_threshold: int):
         proc.stdout.read(CHUNK_BYTES)
     log.info("Ready")
 
-    _cleanup_old_files(log)
+    _start_cleanup(log)
     _write_flow_state("idle")
 
     # read initial signal state so we don't falsely trigger on startup
@@ -1184,7 +1205,7 @@ def listen(cli_threshold: int):
                     flow_min_rms, flow_ratio = new_min, new_ratio
                 last_cfg_check = now
             if now - last_cleanup > 86400:
-                _cleanup_old_files(log)
+                _start_cleanup(log)
                 last_cleanup = now
 
             # ── bypass state poll (every ~5 s) ─────────────────────────────
