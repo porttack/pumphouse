@@ -4,6 +4,8 @@ Web dashboard for pumphouse monitoring system
 Serves HTTPS on port 6443 with basic authentication
 """
 import os
+from contextlib import closing
+from monitor.history import iter_history
 import csv
 import json
 import argparse
@@ -2354,8 +2356,8 @@ def dashboard():
         _bf_start = sum(int(x) * m for x, m in zip(NOTIFY_BACKFLUSH_TIME_START.split(':'), (60, 1)))
         _bf_end   = sum(int(x) * m for x, m in zip(NOTIFY_BACKFLUSH_TIME_END.split(':'),   (60, 1)))
         _bf_dates = []
-        with open(EVENTS_FILE) as _f:
-            for _row in csv.DictReader(_f):
+        with closing(iter_history(EVENTS_FILE, 'events')) as _ev_hist:
+            for _row in _ev_hist:
                 if _row.get('event_type') == 'NOTIFY_BACKFLUSH':
                     try:
                         _ts = datetime.fromisoformat(_row['timestamp'])

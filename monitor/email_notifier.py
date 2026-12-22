@@ -3,6 +3,8 @@ Email notification sender for pumphouse alerts
 Sends HTML emails with embedded charts and status information
 """
 import smtplib
+from contextlib import closing
+from monitor.history import iter_history
 import sys
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -570,8 +572,8 @@ def fetch_system_status(debug=False):
             _bf_start = sum(int(x) * m for x, m in zip(NOTIFY_BACKFLUSH_TIME_START.split(':'), (60, 1)))
             _bf_end   = sum(int(x) * m for x, m in zip(NOTIFY_BACKFLUSH_TIME_END.split(':'),   (60, 1)))
             _bf_dates = []
-            with open(EVENTS_FILE) as _f:
-                for _row in _csv.DictReader(_f):
+            with closing(iter_history(EVENTS_FILE, 'events')) as _ev_hist:
+                for _row in _ev_hist:
                     if _row.get('event_type') == 'NOTIFY_BACKFLUSH':
                         try:
                             _ts = datetime.fromisoformat(_row['timestamp'])

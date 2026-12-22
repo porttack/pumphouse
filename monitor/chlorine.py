@@ -23,6 +23,7 @@ bypass toggles.
 import json
 import math
 import os
+from contextlib import closing
 from datetime import datetime
 
 from monitor.config import (
@@ -36,6 +37,7 @@ from monitor.config import (
     DATA_DIR,
 )
 from monitor.bypass_calibration import get_calibrated_bypass_gpm
+from monitor.history import iter_history
 
 CHLORINE_PPM_STATE_FILE = DATA_DIR / 'chlorine_ppm_state.json'
 CHLORINE_PPM_HISTORY_FILE = DATA_DIR / 'chlorine_ppm_history.jsonl'
@@ -242,8 +244,8 @@ def ppm_series_by_day(snapshots_csv: 'str | None' = None) -> dict:
         prev_unix = anchor_unix
         idx = 0
 
-        with open(path) as f:
-            for row in _csv.DictReader(f):
+        with closing(iter_history(path, 'snapshots')) as _history:
+            for row in _history:
                 ts_raw = row.get('timestamp', '')
                 if not ts_raw:
                     continue
