@@ -31,6 +31,7 @@ SNAPSHOT_COLUMNS = [
     'baro_abs_inhg', 'wind_gust_mph',
     'tank_rolling_gph', 'vehicle_count',
     'dosatron_gallons', 'bypass_gallons', 'duration_seconds',
+    'pumphouse_temp_f', 'pumphouse_humidity',
 ]
 
 
@@ -117,7 +118,8 @@ def log_snapshot(filepath, duration, tank_gallons, tank_gallons_delta, tank_data
                 outdoor_temp=None, indoor_temp=None, outdoor_humidity=None,
                 baro_abs=None, wind_gust=None, tank_rolling_gph=None,
                 vehicle_count=None, dosatron_gallons=None,
-                bypass_gallons=None, gallons_in=None, gallons_used=None):
+                bypass_gallons=None, gallons_in=None, gallons_used=None,
+                pumphouse_temp=None, pumphouse_humidity=None):
     """Log a snapshot to snapshots.csv"""
     timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S.%f')[:-3]
 
@@ -156,4 +158,6 @@ def log_snapshot(filepath, duration, tank_gallons, tank_gallons_delta, tank_data
             str(dosatron_gallons) if dosatron_gallons is not None else '',
             str(bypass_gallons) if bypass_gallons is not None else '',
             f'{duration:.0f}',
+            f'{pumphouse_temp:.1f}' if pumphouse_temp is not None else '',
+            f'{pumphouse_humidity:.0f}' if pumphouse_humidity is not None else '',
         ])

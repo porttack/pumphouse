@@ -43,6 +43,7 @@ from monitor.gpio_helpers import (
 )
 from monitor.tank import get_tank_data
 from monitor.ambient_weather import get_weather_data
+from monitor.pumphouse_temp import read_pumphouse_temp
 from monitor.logger import log_event, log_snapshot
 from monitor.chlorine import update_chlorine_ppm_estimate
 from monitor.bypass_calibration import (
@@ -1585,6 +1586,7 @@ class SimplifiedMonitor:
                         if tank_gallons_delta is not None
                         else _gallons_in
                     )
+                    _ph_temp, _ph_hum = read_pumphouse_temp()
                     log_snapshot(
                         self.snapshots_file,
                         snapshot_data['duration'],
@@ -1611,6 +1613,8 @@ class SimplifiedMonitor:
                         bypass_gallons=_bypass_gal,
                         gallons_in=_gallons_in,
                         gallons_used=_gallons_used,
+                        pumphouse_temp=_ph_temp,
+                        pumphouse_humidity=_ph_hum,
                     )
 
                     # Update last snapshot tank gallons for next delta calculation

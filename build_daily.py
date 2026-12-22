@@ -93,6 +93,7 @@ FIELDNAMES = [
     # ── Weather ───────────────────────────────────────────────────────────
     'outdoor_temp_min', 'outdoor_temp_max', 'outdoor_temp_avg',
     'indoor_temp_min',  'indoor_temp_max',  'indoor_temp_avg',
+    'pumphouse_temp_min', 'pumphouse_temp_max', 'pumphouse_temp_avg', 'pumphouse_humidity_avg', 'pumphouse_humidity_max',
     'humidity_avg', 'baro_avg', 'wind_gust_max',
 ]
 
@@ -244,6 +245,8 @@ def summarize_day(date, rows, checkout_net_income=0.0, is_checkout=False):
 
     out_temps = weather_vals('outdoor_temp_f')
     in_temps  = weather_vals('indoor_temp_f')
+    ph_temps  = weather_vals('pumphouse_temp_f')
+    ph_hum    = weather_vals('pumphouse_humidity')
     gusts     = weather_vals('wind_gust_mph')
     humidity  = weather_vals('outdoor_humidity')
     baro      = weather_vals('baro_abs_inhg')
@@ -332,6 +335,11 @@ def summarize_day(date, rows, checkout_net_income=0.0, is_checkout=False):
         'indoor_temp_min':           round(min(in_temps), 1) if in_temps else None,
         'indoor_temp_max':           round(max(in_temps), 1) if in_temps else None,
         'indoor_temp_avg':           avg(in_temps),
+        'pumphouse_temp_min':        round(min(ph_temps), 1) if ph_temps else None,
+        'pumphouse_temp_max':        round(max(ph_temps), 1) if ph_temps else None,
+        'pumphouse_temp_avg':        avg(ph_temps),
+        'pumphouse_humidity_avg':    avg(ph_hum),
+        'pumphouse_humidity_max':    round(max(ph_hum), 1) if ph_hum else None,
         'humidity_avg':              avg(humidity),
         'baro_avg':                  avg(baro),
         'wind_gust_max':             round(max(gusts), 1) if gusts else None,
@@ -415,6 +423,21 @@ def main():
         print('Removed existing daily.csv — rebuilding from scratch.')
 
     today = __import__('datetime').date.today().isoformat()
+
+    # Add any new columns to an existing daily.csv (old rows get blanks) so
+    # appended rows line up with the header. Manual edits/backfills are preserved.
+    if DAILY_CSV.exists():
+        with open(DAILY_CSV, newline='') as f:
+            _rd = csv.DictReader(f)
+            _old_header, _old_rows = _rd.fieldnames, list(_rd)
+        if _old_header != FIELDNAMES:
+            import shutil
+            shutil.copy2(DAILY_CSV, DAILY_CSV.with_name('daily.csv.bak-pre-pumphouse-temp'))
+            with open(DAILY_CSV, 'w', newline='') as f:
+                w = csv.DictWriter(f, fieldnames=FIELDNAMES, restval='')
+                w.writeheader()
+                w.writerows(_old_rows)
+            print('Migrated daily.csv header (added new columns).')
 
     existing_dates = load_existing_dates()
 
