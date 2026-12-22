@@ -180,3 +180,12 @@ brings a 14 ppm tank into the readable band.
 Do not add a chlorine-demand factor to the model without a real data point:
 known bypass gallons with a trustworthy before/after ppm reading. Same
 manual-recalibration-only stance as `docs/dosing-tank-calibration.md`.
+
+## Measured readings log (added 2026-12-22)
+`bin/add_chlorine_reading.py` records strip/titration readings to
+`~/.local/share/pumphouse/chlorine_readings.jsonl` next to the model's estimate at
+that moment (`model_ppm`, `residual = measured - model`), tank gallons, month and
+day-of-year. Dilution is undone for you (`--dilution 1:3` = x4, or `--sample 25`).
+The live estimate is untouched unless `--anchor` is passed. Purpose: the paired
+residuals are the training data for a future seasonal correction (monthly
+steady-state / decay), which needs a few years of readings. `--list` shows them.

@@ -451,3 +451,111 @@ def record_addition(floz: float, percent: 'float | None' = None,
         pass
 
     return record
+
+
+# ── strip / titration readings log ────────────────────────────────────────────
+# Ground-truth ppm measurements, kept alongside the model's estimate at the same
+# moment so a seasonal correction can be fitted later (see docs/chlorine-estimate.md).
+CHLORINE_READINGS_FILE = DATA_DIR / 'chlorine_readings.jsonl'
+
+
+def read_readings(limit: 'int | None' = None) -> list:
+    """Recorded readings, oldest first. Empty list if none/unreadable."""
+    out = []
+    try:
+        with open(CHLORINE_READINGS_FILE) as f:
+            for line in f:
+                try:
+                    out.append(json.loads(line))
+                except Exception:
+                    pass
+    except Exception:
+        return []
+    out.sort(key=lambda r: r.get('ts', ''))
+    return out[-limit:] if limit else out
+
+
+def _model_ppm_at(when: datetime) -> 'float | None':
+    """Model estimate nearest at-or-before `when` (history log), else current state."""
+    t = when.timestamp()
+    pts = read_ppm_history(t - 6 * 3600, t)
+    if pts:
+        return pts[-1][1]
+    if t >= datetime.now().timestamp() - 1800:
+        return read_chlorine_ppm_state()[0]
+    return None
+
+
+def record_reading(strip_ppm_low: float, strip_ppm_high: 'float | None' = None,
+                   dilution: float = 1.0, method: str = 'strip',
+                   location: str = '', ts: 'datetime | None' = None,
+                   note: str = '', anchor: bool = False) -> dict:
+    """Log a measured chlorine reading.
+
+    strip_ppm_low/high: what the strip showed (a range, or one value if high is None).
+    dilution: multiplier to undo sample dilution (1 part tank + 3 parts water = 4).
+    anchor: also overwrite the live ppm estimate with the measured midpoint. Off by
+    default — a single noisy strip reading shouldn't silently replace the model.
+    Raises ValueError on bad input.
+    """
+    low = float(strip_ppm_low)
+    high = float(strip_ppm_high) if strip_ppm_high is not None else low
+    if low < 0 or high < low:
+        raise ValueError('need 0 <= low <= high')
+    if dilution < 1:
+        raise ValueError('dilution multiplier must be >= 1')
+    when = ts or datetime.now()
+    if when.timestamp() > datetime.now().timestamp() + 60:
+        raise ValueError('reading timestamp is in the future')
+
+    mid = (low + high) / 2.0 * dilution
+    tank = None
+    try:
+        from monitor.tank import get_tank_data
+        from monitor.config import TANK_URL
+        _td = get_tank_data(TANK_URL) or {}
+        if _td.get('status') == 'success':
+            tank = _td.get('gallons')
+    except Exception:
+        pass
+    model = _model_ppm_at(when)
+
+    record = {
+        'ts':          when.isoformat(),
+        'recorded_ts': datetime.now().isoformat(),
+        'method':      method,
+        'strip_low':   low,
+        'strip_high':  high,
+        'dilution':    dilution,
+        'ppm_low':     round(low * dilution, 2),
+        'ppm_high':    round(high * dilution, 2),
+        'ppm_mid':     round(mid, 2),
+        'model_ppm':   round(model, 2) if model is not None else None,
+        'residual':    round(mid - model, 2) if model is not None else None,
+        'tank_gallons': round(tank, 1) if tank else None,
+        'month':       when.month,
+        'day_of_year': when.timetuple().tm_yday,
+        'location':    location or '',
+        'anchored':    bool(anchor),
+        'note':        note or '',
+    }
+    if anchor:
+        _write_state(mid)
+    try:
+        with open(CHLORINE_READINGS_FILE, 'a') as f:
+            f.write(json.dumps(record) + '\n')
+    except Exception as e:
+        raise ValueError(f'could not write readings log: {e}')
+
+    try:
+        from monitor.logger import log_event
+        from monitor.config import EVENTS_FILE
+        log_event(str(EVENTS_FILE), 'CHLORINE_READING', None, None, tank,
+                  None, None, None, None,
+                  notes=(f"{method} ~{mid:.1f} ppm ({low*dilution:.1f}-{high*dilution:.1f})"
+                         + (f", model {model:.1f}" if model is not None else '')
+                         + (' [anchored]' if anchor else '')
+                         + (f" — {note}" if note else '')))
+    except Exception:
+        pass
+    return record
