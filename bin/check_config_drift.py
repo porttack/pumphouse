@@ -5,6 +5,7 @@ Checks:
   * live crontab        vs terraform/cron/crontab.example
   * installed units     vs terraform/services/pumphouse-*.service
     (/etc/systemd/system; root-only units are read via `sudo -n`)
+  * cloudflared units   vs terraform/cloudflare/pi-systemd/ (tunnel token masked)
 
 Exit 0 if everything matches, 1 on drift (details printed). Run it after
 editing the crontab or a unit, or from cron to get warned.
@@ -18,7 +19,9 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 EXAMPLE = REPO / 'terraform' / 'cron' / 'crontab.example'
 SERVICES = REPO / 'terraform' / 'services'
+CF_SERVICES = REPO / 'terraform' / 'cloudflare' / 'pi-systemd'
 UNIT_DIR = Path('/etc/systemd/system')
+TOKEN_RE = re.compile(r'--token \S+')
 
 
 def run(cmd):
@@ -72,6 +75,21 @@ def main():
             print(f'WARN: cannot read installed {inst}')
             drift = True
         elif text.splitlines() != repo_unit.read_text().splitlines():
+            show(repo_unit.name, repo_unit.read_text().splitlines(),
+                 text.splitlines(), 'repo', 'installed')
+            drift = True
+
+    for repo_unit in sorted(CF_SERVICES.glob('cloudflared*')):
+        if repo_unit.suffix not in ('.service', '.timer'):
+            continue
+        inst = UNIT_DIR / repo_unit.name
+        text = run(['cat', str(inst)])
+        if text is None:
+            print(f'WARN: cannot read installed {inst}')
+            drift = True
+            continue
+        text = TOKEN_RE.sub('--token <TUNNEL_TOKEN>', text)
+        if text.splitlines() != repo_unit.read_text().splitlines():
             show(repo_unit.name, repo_unit.read_text().splitlines(),
                  text.splitlines(), 'repo', 'installed')
             drift = True
