@@ -1645,6 +1645,14 @@ class SimplifiedMonitor:
 
                     _log_click_peak_counts(snapshot_data['dosatron_windows'], current_time)
 
+                    # Per-fill flow-rate log (filter-only mode); rebuilt from the logs,
+                    # so a failure here must never affect the snapshot loop.
+                    try:
+                        from monitor.fill_rate import update_fill_rates
+                        update_fill_rates()
+                    except Exception:
+                        pass
+
                     _record_bypass_calibration(
                         occupied_status=occupied_status,
                         bypass_on=(snapshot_data['relay_status'].get('bypass') == 'ON'),

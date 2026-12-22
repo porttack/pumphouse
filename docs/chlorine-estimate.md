@@ -201,3 +201,16 @@ including the bypass demand multiplier). `config.water_mode(bypass_on)` returns
 `pumphouse-web` after flipping. Not yet adapted: epaper/notifications/bypass GPM
 calibration still key off the bypass relay; flow thresholds (`flow_min_rms`,
 `flow_ratio`) were tuned on bypass flow sound, not the filter path.
+
+## Per-fill flow-rate log (added 2026-12-22)
+`monitor/fill_rate.py` / `bin/fill_rates.py` -> `~/.local/share/pumphouse/fill_rates.csv`.
+A fill is one supply-override ON->OFF window (OVERRIDE_AUTO_ON / REMOTE_CONTROL ON ->
+OVERRIDE_SHUTOFF / REMOTE_CONTROL OFF), filter-only mode only (after `DOSATRON_REMOVED`).
+Rate = tank rise between the last sensor reading at/before ON and the first reading taken
+>=30 s after OFF (the sensor posts every ~16 min, so a fill is `pending` until then).
+`gpm_window` divides by valve-open time; `gpm_flow` by time since the first PRESSURE_HIGH
+(water often starts several minutes after the valve opens). Rates are net of house use:
+mark no-usage fills with `bin/fill_rates.py --mark START clean` and use the max/median of
+those. Rebuilt from events.csv + snapshots.csv each snapshot (poll.py), idempotent.
+Pressure-HIGH windows are NOT used for timing: pressure sits HIGH ~99% of the time when the
+valve is closed.
