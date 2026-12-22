@@ -1,0 +1,10 @@
+[Unit]
+Description=Pumphouse host firewall (VNC/rpc restrictions)
+After=network-pre.target
+Before=network.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/pumphouse-firewall.nft
+[Install]
+WantedBy=multi-user.target

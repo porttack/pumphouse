@@ -30,26 +30,18 @@ crontab -l
 
 | Schedule | Script | Purpose |
 |----------|--------|---------|
-| 5 AM, 4 PM, 10 PM | `update_reservations.sh` | Scrape TrackHS reservations; notify on changes |
+| 5, 12, 16, 20, 23h | `bin/update_reservations.sh` | Scrape TrackHS reservations; notify on changes |
 | Every 5 min | `system_health_monitor.sh` | Log CPU temp, throttle flags, disk, memory |
 | 5:30 AM, 9 PM | `ecobee/fetch_ecobee_temp_cron.sh` | Fetch thermostat readings |
 | 2 AM | `log_daily_gph.py` | Calculate and log daily well GPH |
+| Every 8 min | `warm_cache.sh` | Warm dashboard image caches |
+| 1st of month, 3 AM | `rotate_snapshots.py` | Archive rows >60 days old to monthly `.csv.gz` |
+| Every 4 h | `build_daily.py --include-today` | Rebuild `daily.csv` |
+| 4 AM | `build_pumpoff.py` | Build `pumpoff.csv` outage periods |
+| 3:30 AM; Sun 4:30 AM | `bin/restic_backup.py`; `restic prune` | Nightly backup to R2; weekly prune |
 
----
+## Keeping this in sync
 
-## Known issue — Ecobee path
-
-When the ecobee scripts were moved to `ecobee/` during repo cleanup, the
-live crontab on the Pi was **not** updated. The entry still reads:
-
-```
-/home/pi/src/pumphouse/fetch_ecobee_temp_cron.sh   # ← old path, broken
-```
-
-Fix with `crontab -e`, changing the path to:
-
-```
-/home/pi/src/pumphouse/ecobee/fetch_ecobee_temp_cron.sh
-```
-
-The `crontab.example` in this directory already has the correct path.
+Run `bin/check_config_drift.py` to compare the live crontab and the installed
+systemd units against this repo. It exits non-zero and prints a diff if they
+have diverged.

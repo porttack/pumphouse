@@ -5,7 +5,7 @@ Configuration and infrastructure-as-code for the Pumphouse system.
 | Directory | Contents |
 |-----------|----------|
 | [`cloudflare/`](cloudflare/) | Terraform — Cloudflare Tunnel, Worker, DNS, cache/redirect rules |
-| [`services/`](services/) | systemd service unit files for the three daemons |
+| [`services/`](services/) | systemd unit files for the pumphouse daemons and host firewall |
 | [`cron/`](cron/) | Crontab reference and install instructions |
 
 ---

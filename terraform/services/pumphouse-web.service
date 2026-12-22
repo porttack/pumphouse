@@ -9,16 +9,25 @@ User=pi
 Group=pi
 WorkingDirectory=/home/pi/src/pumphouse
 Environment="PATH=/home/pi/src/pumphouse/venv/bin:/usr/local/bin:/usr/bin:/bin"
-ExecStart=/home/pi/src/pumphouse/venv/bin/python -m monitor.web
+ExecStart=/home/pi/src/pumphouse/venv/bin/gunicorn \
+    --bind 0.0.0.0:6443 \
+    --certfile /home/pi/src/pumphouse/certs/fullchain.pem \
+    --keyfile /home/pi/src/pumphouse/certs/privkey.pem \
+    --workers 2 \
+    --worker-class gthread \
+    --threads 8 \
+    --timeout 120 \
+    --graceful-timeout 10 \
+    --access-logfile - \
+    --error-logfile - \
+    monitor.web:app
 Restart=always
 RestartSec=10
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=pumphouse-web
 
-# Security hardening (optional but recommended)
-# Note: NoNewPrivileges disabled to allow SUID gpio command to work
-# NoNewPrivileges=true
+# Security hardening
 PrivateTmp=true
 
 [Install]
