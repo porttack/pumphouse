@@ -55,7 +55,9 @@ All events are appended to `~/.local/share/pumphouse/events.csv` with columns:
 |---|---|---|
 | `FULL_FLOW` | poll.py | Extended full-flow period detected (pressure ~100% continuously, or GPH surge); notes include start time, duration, gallons pumped, tank gain, and estimated GPH |
 | `CHLORINE_ADDED` | chlorine.py | Someone manually poured hypochlorite into the main tank (via `bin/add_chlorine.py` or the /water form); notes show amount, strength, and the ppm step |
+| `CHLORINE_READING` | chlorine.py | A measured ppm (strip/titration) logged via `bin/add_chlorine_reading.py`; notes show the dilution-corrected range and the model's estimate at that moment |
 | `BYPASS_FLOW` | dosatron.py | Dosatron bypass valve is open and water is flowing through the bypass path |
+| `FILTER_CHANGE` | manual | Pleated pre-filter in the pumphouse was changed; appended by hand to events.csv (backdated as needed). Notes say which filter. Not emitted by any code |
 
 ---
 
