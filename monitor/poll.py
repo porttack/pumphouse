@@ -408,6 +408,11 @@ class SimplifiedMonitor:
 
         # TANK_LEVEL enrichment: track dosatron gallons and bypass seconds between events
         self._last_tank_level_time: float = time.time()
+        # Stale-sensor guards for override auto-on (see OVERRIDE_AUTO_ON_* in config)
+        self._tank_last_change_time: float = time.time()  # last time the tank reading actually changed
+        self._auto_on_hold_reading: float | None = None   # reading at last est.-based safety shutoff
+        self._auto_on_hold_time: float = 0.0
+        self._auto_on_block_logged: str | None = None
         self._bypass_on_since: float | None = None
         self._bypass_accumulated_secs: float = 0.0
         # Only count dosatron clicks during pressure-HIGH windows (avoids noise when pump is off)
@@ -1053,6 +1058,12 @@ class SimplifiedMonitor:
                                 (self._float_calling_window_start_tl, current_time)
                             )
                             self._float_calling_window_start_tl = None
+                        # Track when the reading last actually changed (stale-sensor guard)
+                        if (prev_gallons is not None and self.state.tank_gallons is not None
+                                and abs(self.state.tank_gallons - prev_gallons) > 0.1):
+                            self._tank_last_change_time = current_time
+                            self._auto_on_hold_reading = None
+
                         # Log tank level change
                         if prev_gallons and self.state.tank_gallons:
                             if abs(self.state.tank_gallons - prev_gallons) > 0.1:
@@ -1179,6 +1190,31 @@ class SimplifiedMonitor:
                                     self.state.tank_gallons is not None and
                                     self.state.tank_gallons < self.override_on_threshold and
                                     not OVERRIDE_MANUAL_OFF_FILE.exists()):
+
+                                    # Don't trust a reading that hasn't moved in a long time
+                                    # (cached/stale sensor after an outage), nor re-fill right
+                                    # after an estimate-based shutoff before a fresh reading.
+                                    _block = None
+                                    _stale_h = (current_time - self._tank_last_change_time) / 3600
+                                    if _stale_h >= config.OVERRIDE_AUTO_ON_STALE_HOURS:
+                                        _block = f'tank reading unchanged for {_stale_h:.1f}h (stale sensor?)'
+                                    elif (self._auto_on_hold_reading is not None
+                                          and abs(self.state.tank_gallons - self._auto_on_hold_reading) <= 0.1
+                                          and current_time - self._auto_on_hold_time
+                                              < config.OVERRIDE_AUTO_ON_HOLD_HOURS * 3600):
+                                        _block = 'waiting for a fresh tank reading after safety shutoff'
+                                    if _block:
+                                        if self._auto_on_block_logged != _block[:20]:
+                                            self._auto_on_block_logged = _block[:20]
+                                            self.log_state_event('OVERRIDE_AUTO_ON_BLOCKED',
+                                                f'Auto-on suppressed at {self.state.tank_gallons:.0f} gal: {_block}')
+                                        continue_auto_on = False
+                                    else:
+                                        self._auto_on_block_logged = None
+                                        continue_auto_on = True
+                                else:
+                                    continue_auto_on = False
+                                if continue_auto_on:
 
                                     if self.debug:
                                         print(f"  → Tank at {self.state.tank_gallons} gal (< {self.override_on_threshold}), turning on override...")
@@ -1826,6 +1862,9 @@ class SimplifiedMonitor:
                             if set_supply_override('OFF', debug=self.debug):
                                 OVERRIDE_MANUAL_OFF_FILE.unlink(missing_ok=True)
                                 OVERRIDE_FILL_TARGET_FILE.unlink(missing_ok=True)  # one-shot target reached
+                                # Hold auto-on until the tank sensor reports something new
+                                self._auto_on_hold_reading = self.state.tank_gallons
+                                self._auto_on_hold_time = current_time
                                 _dos_msg = (
                                     f'Dosatron safety shutoff: est. {_dos_est:.0f} gal '
                                     f'>= {_dos_thr:.0f}'

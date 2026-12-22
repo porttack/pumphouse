@@ -194,6 +194,8 @@ OVERRIDE_DOSATRON_RUNNING_ESTIMATE = True  # Use running estimate: last real rea
 
 # Override Auto-On Configuration
 OVERRIDE_ON_THRESHOLD = 1390  # Gallons at which to turn on override valve (None = disabled, e.g., 1350)
+OVERRIDE_AUTO_ON_STALE_HOURS = 6.0  # Skip auto-on if the tank reading hasn't changed this long (stale/cached sensor)
+OVERRIDE_AUTO_ON_HOLD_HOURS = 3.0   # After an estimate-based safety shutoff, skip auto-on until the reading changes (max this long)
 
 # Notification Configuration
 ENABLE_NOTIFICATIONS = True  # Master switch (default OFF for safety)
