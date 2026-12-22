@@ -214,3 +214,10 @@ mark no-usage fills with `bin/fill_rates.py --mark START clean` and use the max/
 those. Rebuilt from events.csv + snapshots.csv each snapshot (poll.py), idempotent.
 Pressure-HIGH windows are NOT used for timing: pressure sits HIGH ~99% of the time when the
 valve is closed.
+
+## Fill-log reconciliation (added 2026-12-22)
+`chlorine.reconcile_fills_ppm()` (called each snapshot from poll.py after `update_fill_rates()`)
+closes the gap when FFT misses a filter-only fill: for each newly finalized fill (quality ok) it
+blends `max(0, measured tank rise - FFT-counted gallons)` x demand multiplier in at 0 ppm.
+Idempotent via `chlorine_fills_applied.json`; the 2026-12-22 10:25 fill was marked applied by
+hand (ppm manually set 3.0 -> 2.7). Only active when `DOSATRON_INSTALLED=False`.

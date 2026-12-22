@@ -561,3 +561,76 @@ def record_reading(strip_ppm_low: float, strip_ppm_high: 'float | None' = None,
     except Exception:
         pass
     return record
+
+
+# ── fill-log reconciliation (filter-only mode) ────────────────────────────────
+# The real-time path counts untreated inflow from FFT-detected flow time x GPM. If the
+# detector misses a fill (as on 2026-12-22, when the listener was deaf/in click mode),
+# the estimate never falls. Each finalized filter-only fill in fill_rates.csv carries the
+# MEASURED tank rise, so any shortfall vs what FFT already applied is blended in as
+# untreated water (same 0 ppm + demand multiplier as the FFT path). Rise is net of house
+# use, so the correction is conservative (never negative).
+CHLORINE_FILLS_APPLIED_FILE = DATA_DIR / 'chlorine_fills_applied.json'
+
+
+def _read_fills_applied() -> dict:
+    try:
+        with open(CHLORINE_FILLS_APPLIED_FILE) as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def _write_fills_applied(d: dict) -> None:
+    tmp = str(CHLORINE_FILLS_APPLIED_FILE) + '.tmp'
+    with open(tmp, 'w') as f:
+        json.dump(d, f, indent=1, sort_keys=True)
+    os.replace(tmp, CHLORINE_FILLS_APPLIED_FILE)
+
+
+def mark_fill_applied(start_ts: str, note: str) -> None:
+    """Record that a fill's inflow is already reflected in the ppm state (manual fix)."""
+    d = _read_fills_applied()
+    d[start_ts] = {'applied_ts': datetime.now().isoformat(), 'extra_gal': 0.0, 'note': note}
+    _write_fills_applied(d)
+
+
+def reconcile_fills_ppm(rows: 'list | None' = None) -> list:
+    """Apply the measured-vs-FFT inflow shortfall of each newly finalized filter-only
+    fill to the ppm estimate. Idempotent via chlorine_fills_applied.json. Returns the
+    list of (start_ts, extra_gal, ppm_before, ppm_after) applied this call."""
+    from monitor.config import DOSATRON_INSTALLED, CHLORINE_BYPASS_DEMAND_MULTIPLIER as MULT
+    if DOSATRON_INSTALLED:
+        return []
+    if rows is None:
+        from monitor.fill_rate import compute_fill_rates
+        rows = compute_fill_rates()
+    applied = _read_fills_applied()
+    done = []
+    gpm = get_calibrated_bypass_gpm()
+    for r in rows:
+        if r.get('status') != 'final' or r.get('mode') != 'filter_only' or r['start_ts'] in applied:
+            continue
+        try:
+            if r.get('quality') != 'ok':
+                applied[r['start_ts']] = {'applied_ts': datetime.now().isoformat(), 'extra_gal': 0.0,
+                                          'note': f"skipped (quality: {r.get('quality')})"}
+                continue
+            delta = float(r['delta_gal'])
+            fft_gal = float(r.get('fft_flow_s') or 0) / 60.0 * gpm
+            extra = max(0.0, delta - fft_gal)
+            tank = float(r['gal_after'])
+            ppm_before, _ = read_chlorine_ppm_state()
+            ppm_after = blend_ppm(ppm_before, extra * MULT, tank, 0.0)
+            if extra > 0:
+                _write_state(ppm_after)
+            applied[r['start_ts']] = {
+                'applied_ts': datetime.now().isoformat(), 'delta_gal': delta,
+                'fft_gal': round(fft_gal, 1), 'extra_gal': round(extra, 1),
+                'ppm_before': round(ppm_before, 3), 'ppm_after': round(ppm_after, 3),
+                'note': 'tank rise exceeded FFT-counted inflow' if extra > 0 else 'FFT already covered it'}
+            done.append((r['start_ts'], round(extra, 1), ppm_before, ppm_after))
+        except Exception:
+            continue
+    _write_fills_applied(applied)
+    return done

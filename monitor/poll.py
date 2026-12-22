@@ -1650,6 +1650,8 @@ class SimplifiedMonitor:
                     try:
                         from monitor.fill_rate import update_fill_rates
                         update_fill_rates()
+                        from monitor.chlorine import reconcile_fills_ppm
+                        reconcile_fills_ppm()
                     except Exception:
                         pass
 
