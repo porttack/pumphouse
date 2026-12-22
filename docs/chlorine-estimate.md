@@ -189,3 +189,15 @@ day-of-year. Dilution is undone for you (`--dilution 1:3` = x4, or `--sample 25`
 The live estimate is untouched unless `--anchor` is passed. Purpose: the paired
 residuals are the training data for a future seasonal correction (monthly
 steady-state / decay), which needs a few years of readings. `--list` shows them.
+
+## Filter-only mode (added 2026-12-22)
+`DOSATRON_INSTALLED` in `monitor/config.py` (default True). Set False while the
+dosatron is removed. Then `pumphouse-audio` runs FFT flow detection continuously
+(not just while the bypass relay is ON) and skips click/pressure-cycle recording;
+`/api/flow_status` reports `mode: "filter_only"` and uses flow-time x GPM like
+bypass mode. All inflow is untreated water for the ppm model (decays toward 0,
+including the bypass demand multiplier). `config.water_mode(bypass_on)` returns
+`bypass` / `dosatron` / `filter_only`. Restart `pumphouse-audio`, `pumphouse-monitor`,
+`pumphouse-web` after flipping. Not yet adapted: epaper/notifications/bypass GPM
+calibration still key off the bypass relay; flow thresholds (`flow_min_rms`,
+`flow_ratio`) were tuned on bypass flow sound, not the filter path.

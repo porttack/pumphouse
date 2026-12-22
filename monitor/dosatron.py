@@ -129,12 +129,14 @@ try:
         BYPASS_FLOW_WATCH_FILE as _BYPASS_FLOW_WATCH_FILE,
         DASHBOARD_URL        as _DASHBOARD_URL,
         BYPASS_GPM           as _BYPASS_GPM,
+        DOSATRON_INSTALLED   as _DOSATRON_INSTALLED,
     )
     _MONITOR_OK = True
 except Exception:
     _MONITOR_OK = False
     _EVENTS_FILE = _BYPASS_FLOW_WATCH_FILE = _DASHBOARD_URL = None  # type: ignore
     _BYPASS_GPM = 4.0  # fallback matching config.py default, for standalone/test use
+    _DOSATRON_INSTALLED = True
 
 
 # ── public utility ─────────────────────────────────────────────────────────────
@@ -588,6 +590,8 @@ def _on_bypass_flow_complete(start_ts: datetime, end_ts: datetime,
             duty_str = f", Duty: {duty_pct:.0f}%"
 
     notes = f"Duration: {dur_str}{duty_str}, Audio: {audio_file}"
+    if not _DOSATRON_INSTALLED:
+        notes += ", Mode: filter-only"
 
     try:
         from monitor.bypass_calibration import get_calibrated_bypass_gpm
@@ -1119,6 +1123,11 @@ def listen(cli_threshold: int):
     flow_rec              = FlowRecorder()
     flow_min_rms, flow_ratio = _read_flow_config(DEFAULT_FLOW_THRESHOLD, DEFAULT_FLOW_RATIO)
     bypass_active         = False
+    # Dosatron removed ("filter-only"): no clicks or pressure cycles exist, so run FFT
+    # flow detection permanently instead of only while the bypass relay is ON.
+    flow_only             = not _DOSATRON_INSTALLED
+    if flow_only:
+        log.info("DOSATRON_INSTALLED=False — filter-only mode: flow detection always on")
     relay_counter         = 0
     _RELAY_POLL_N         = CHUNKS_PER_SEC * RELAY_POLL_SECS
     last_bypass_start_ts: datetime | None = None   # for duty cycle calculation
@@ -1188,14 +1197,15 @@ def listen(cli_threshold: int):
                     if bypass_active:
                         log.info("Bypass ON — switching to flow detection mode")
                     else:
-                        log.info("Bypass OFF — returning to click detection mode")
-                        flow_rec.cancel(log)
+                        if not flow_only:
+                            log.info("Bypass OFF — returning to click detection mode")
+                            flow_rec.cancel(log)
 
             # ── pressure signal poll (every ~1 s, normal mode only) ────────
             signal_counter += 1
             if signal_counter >= CHUNKS_PER_SEC:
                 signal_counter = 0
-                if not bypass_active:
+                if not bypass_active and not flow_only:
                     new_state, new_ts = _read_signal()
                     if new_state != last_signal_state:
                         last_signal_state = new_state
@@ -1207,7 +1217,7 @@ def listen(cli_threshold: int):
 
             # ── cycle recording (normal mode) ──────────────────────────────
             pre_roll.append(raw)
-            if not bypass_active and cycle_rec.active:
+            if not bypass_active and not flow_only and cycle_rec.active:
                 keep_going = cycle_rec.write(raw)
                 if not keep_going:
                     cycle_rec.finish(log, truncated=True)
@@ -1215,8 +1225,8 @@ def listen(cli_threshold: int):
                     if cycle_rec.tick_post_low():
                         cycle_rec.finish(log)
 
-            # ── flow detection (bypass mode) ───────────────────────────────
-            if bypass_active:
+            # ── flow detection (bypass mode, or always when dosatron removed) ─
+            if bypass_active or flow_only:
                 flow_rec.feed(raw, rms, flow_min_rms, flow_ratio, log)
                 if flow_rec.last_finished:
                     info = flow_rec.last_finished

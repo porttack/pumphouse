@@ -145,6 +145,21 @@ SECONDS_PER_GALLON = 10 / 0.14   # 10 seconds = 0.14 gallons
 # dosatron-treated water (CHLORINE_STEADY_STATE_PPM recovery is unaffected).
 CHLORINE_BYPASS_DEMAND_MULTIPLIER = 3.0
 CHLORINE_STEADY_STATE_PPM = 8.0  # dosatron steady-state ppm; was 10.0 (strip-measured, stable as of 2026-07). Lowered 2026-10-13: same aging bleach feeds the dosing tank (~9% effective vs 12% label), so ~10 x 9/10.5 rounds to 8
+# Is the dosatron physically in the line? Set False while it is removed ("filter-only"
+# mode: water goes through the filters but nothing doses it). With no dosatron there are
+# no clicks and no pressure cycles to see, so audio flow (FFT) detection must run
+# whether or not the bypass relay is ON, and all inflow is treated as untreated water.
+# Needs `systemctl restart pumphouse-audio pumphouse-monitor pumphouse-web` to take effect.
+DOSATRON_INSTALLED = True
+
+
+def water_mode(bypass_on: bool) -> str:
+    """'bypass' (relay ON), 'dosatron' (normal), or 'filter_only' (dosatron removed)."""
+    if bypass_on:
+        return 'bypass'
+    return 'dosatron' if DOSATRON_INSTALLED else 'filter_only'
+
+
 BYPASS_GPM = 4.0  # owner's rough field estimate of bypass delivery rate (2026-07-29); NOT derived from SECONDS_PER_GALLON above (that constant is known-wrong for this purpose, see docs/tank-calibration.md)
 # Fallback only — monitor/bypass_calibration.py derives a real BYPASS_GPM from actual
 # tank readings during zero-usage bypass sessions once enough clean data has

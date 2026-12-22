@@ -29,6 +29,7 @@ from monitor.config import (
     SECRET_OVERRIDE_ON_TOKEN, SECRET_OVERRIDE_OFF_TOKEN,
     SECRET_PURGE_TOKEN, SECRET_PURGE_NEXT_TOKEN, SECRET_PURGE_CANCEL_NEXT_TOKEN,
     SECRET_TEST_FILTER_TOKEN, PURGE_PENDING_FILE,
+    DOSATRON_INSTALLED as _DOSATRON_INSTALLED, water_mode as _water_mode,
 )
 from monitor.gpio_helpers import read_float_sensor, FLOAT_STATE_CALLING
 from monitor.relay import get_all_relay_status
@@ -357,9 +358,11 @@ def api_flow_status():
     override_on   = relay_status.get('supply_override') == 'ON'
     float_calling = read_float_sensor() == FLOAT_STATE_CALLING
     bypass_gpm    = get_calibrated_bypass_gpm()
+    # Flow (FFT) accounting applies in bypass AND filter-only mode (no dosatron clicks).
+    flow_mode     = bypass_on or not _DOSATRON_INSTALLED
 
     result: dict = {
-        'mode':                 'bypass' if bypass_on else 'dosatron',
+        'mode':                 _water_mode(bypass_on),
         'bypass_on':            bypass_on,
         'override_on':          override_on,
         'purge_pending':        PURGE_PENDING_FILE.exists(),
@@ -449,7 +452,7 @@ def api_flow_status():
     baseline_ppm, baseline_ts = read_chlorine_ppm_state()
     display_ppm = baseline_ppm
     tank_gal = result.get('tank_gallons')
-    if bypass_on and tank_gal:
+    if flow_mode and tank_gal:
         live_records = _bypass_flow_records(baseline_ts, now)
         flowing_secs_since_baseline = sum(
             min(r['end'], now) - max(r['start'], baseline_ts) for r in live_records
@@ -522,7 +525,7 @@ def api_flow_status():
             used = received - (tank_now_sensor - win_start_gal)
             result['house_used_gallons'] = round(max(0.0, used), 1)
 
-    if not bypass_on:
+    if not flow_mode:
         # ── dosatron mode: live flow/rate stats from clicks ──────────────────
         # Fetch at least the last 6 h so puff-cadence + delivered-rate stats have
         # several well-recovery cycles to average, plus the whole fill window.
@@ -1204,7 +1207,7 @@ def water2_status():
           dot.className = 'flow-dot ' + (flowing ? 'on' : 'off');
 
           if (flowing) {{
-            const mode = d.mode === 'bypass' ? ' (bypass)' : '';
+            const mode = d.mode === 'bypass' ? ' (bypass)' : (d.mode === 'filter_only' ? ' (filter only)' : '');
             statusEl.textContent = 'Flowing' + mode;
           }} else if (!d.float_calling) {{
             statusEl.textContent = 'Not filling (tank full)';
@@ -1257,7 +1260,7 @@ def water2_status():
           // still the owner's assumed constant or, once enough clean-session
           // data has accumulated, a calibrated rate from real tank readings
           // (monitor.bypass_calibration) — label whichever it currently is.
-          const isBypass = d.mode === 'bypass';
+          const isBypass = d.mode === 'bypass' || d.mode === 'filter_only';
           const bypassGpmTag = d.bypass_gpm_calibrated ? 'Bypass GPM (calibrated):' : 'Bypass GPM (assumed):';
           const gpmLabel = document.getElementById('flow-gpm-label');
           if (d.gpm !== null && d.gpm !== undefined) {{
@@ -1406,7 +1409,7 @@ def water2_status():
           if (d.chlorine_ppm_est !== null && d.chlorine_ppm_est !== undefined) {{
             ppmRow.style.display = '';
             let pv = '~' + d.chlorine_ppm_est.toFixed(1) + ' ppm?';
-            if (d.bypass_on && d.bypass_gallons_delivered !== null && d.bypass_gallons_delivered !== undefined) {{
+            if ((d.bypass_on || d.mode === 'filter_only') && d.bypass_gallons_delivered !== null && d.bypass_gallons_delivered !== undefined) {{
               pv += ' (' + d.bypass_gallons_delivered + ' gal bypass delivered)';
             }} else if (d.chlorine_est_age_min !== null && d.chlorine_est_age_min !== undefined) {{
               pv += ' (updated ' + (d.chlorine_est_age_min < 1 ? 'just now' : d.chlorine_est_age_min + 'm ago') + ')';
