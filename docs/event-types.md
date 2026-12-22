@@ -58,6 +58,7 @@ All events are appended to `~/.local/share/pumphouse/events.csv` with columns:
 | `CHLORINE_READING` | chlorine.py | A measured ppm (strip/titration) logged via `bin/add_chlorine_reading.py`; notes show the dilution-corrected range and the model's estimate at that moment |
 | `BYPASS_FLOW` | dosatron.py | Dosatron bypass valve is open and water is flowing through the bypass path |
 | `FILTER_CHANGE` | manual | Pleated pre-filter in the pumphouse was changed; appended by hand to events.csv (backdated as needed). Notes say which filter. Not emitted by any code |
+| `DOSATRON_REMOVED` | manual | Dosatron physically taken out of the line (system now in filter-only mode, `DOSATRON_INSTALLED=False`). Appended by hand, backdated to the approximate time. Log a matching `DOSATRON_INSTALLED` row when it goes back in. Marks the break in click/dosing/ppm data |
 
 ---
 

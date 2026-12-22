@@ -150,7 +150,7 @@ CHLORINE_STEADY_STATE_PPM = 8.0  # dosatron steady-state ppm; was 10.0 (strip-me
 # no clicks and no pressure cycles to see, so audio flow (FFT) detection must run
 # whether or not the bypass relay is ON, and all inflow is treated as untreated water.
 # Needs `systemctl restart pumphouse-audio pumphouse-monitor pumphouse-web` to take effect.
-DOSATRON_INSTALLED = True
+DOSATRON_INSTALLED = False
 
 
 def water_mode(bypass_on: bool) -> str:
