@@ -6,7 +6,7 @@ output "tunnel_id" {
 output "tunnel_token" {
   description = <<-EOT
     One-time install token for the Pi.
-    Run on the Pi:  sudo cloudflared service install $(terraform output -raw tunnel_token)
+    Run on the Pi:  put TUNNEL_TOKEN=$(terraform output -raw tunnel_token) in ~/.config/pumphouse/secrets.conf (see terraform/cloudflare/pi-systemd/)
     After install, start the service:  sudo systemctl enable --now cloudflared
   EOT
   value     = cloudflare_zero_trust_tunnel_cloudflared.pumphouse.tunnel_token
