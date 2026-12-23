@@ -1,0 +1,13 @@
+# Restrict VNC to LAN/loopback. Own table only; does not touch Docker's iptables-nft rules.
+table inet pumphouse_fw
+delete table inet pumphouse_fw
+table inet pumphouse_fw {
+  chain input {
+    type filter hook input priority -10; policy accept;
+    tcp dport 5900 ip saddr { 127.0.0.0/8, 192.168.0.0/22 } accept
+    tcp dport 5900 ip6 saddr ::1 accept
+    tcp dport 5900 drop
+    tcp dport 111 drop
+    udp dport 111 drop
+  }
+}
