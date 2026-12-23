@@ -221,3 +221,9 @@ closes the gap when FFT misses a filter-only fill: for each newly finalized fill
 blends `max(0, measured tank rise - FFT-counted gallons)` x demand multiplier in at 0 ppm.
 Idempotent via `chlorine_fills_applied.json`; the 2026-12-22 10:25 fill was marked applied by
 hand (ppm manually set 3.0 -> 2.7). Only active when `DOSATRON_INSTALLED=False`.
+
+## Filter-only flow comes from pressure (2026-12-23)
+`monitor/filter_flow.py` replaces FFT audio and clicks while the dosatron is out: flow =
+PRESSURE_HIGH that starts while the override is ON or float CALLING, x `FILTER_FLOW_GPM`
+(3.75). It drives the override shutoff estimate, `/water`, the ppm model and fill
+reconciliation. The 2.11 gpm calibration applies only to older bypass-relay history.

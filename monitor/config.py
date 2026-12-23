@@ -58,7 +58,7 @@ DOSING_TANK_CAPACITY_GALLONS = 15  # rated capacity (fill line sits below the ph
 # 1, consistent with the estimate having overstated consumption recently; see docs)
 # Revisit once the tank is physically re-measured against a fresh click count —
 # see docs/dosing-tank-calibration.md for the full derivation and how to redo it.
-DOSING_TANK_CHEM_GAL_PER_CLICK = 0.0000384
+DOSING_TANK_CHEM_GAL_PER_CLICK = 0.0000329
 
 # Extra safety margin applied on top of the fudge factor above when estimating
 # *current* depth (not applied when back-computing the fudge factor itself).
@@ -95,8 +95,12 @@ DOSING_TANK_CONSERVATIVE_MARGIN = 1.10
 # Rate has drifted down each interval (6.4e-5, 6.4e-5, 4.6e-5, 3.3e-5), so the rate is
 # now pooled over the two most recent intervals only (4+5: 3.06 gal / 79,745 clicks
 # = 0.0000384). Re-anchored to 18".
-DOSING_TANK_ANCHOR_DEPTH_IN = 18.0
-DOSING_TANK_ANCHOR_TS       = "2026-11-28T20:45:00"
+#
+# UPDATED 2026-12-23: owner read 16" (estimate said 15.4). Interval 28 Nov -> 22 Dec
+# (dosatron removed 22 Dec) implied ~0.000033 gal/click (2" / 46,822 clicks), same as
+# the previous one; pooled 5+6: 3.06 gal / 93,097 clicks = 0.0000329. Re-anchored.
+DOSING_TANK_ANCHOR_DEPTH_IN = 16.0
+DOSING_TANK_ANCHOR_TS       = "2026-12-23T12:00:00"
 
 # Ambient Weather Configuration
 ENABLE_AMBIENT_WEATHER = True  # Enable Ambient Weather integration
@@ -151,6 +155,10 @@ CHLORINE_STEADY_STATE_PPM = 8.0  # dosatron steady-state ppm; was 10.0 (strip-me
 # whether or not the bypass relay is ON, and all inflow is treated as untreated water.
 # Needs `systemctl restart pumphouse-audio pumphouse-monitor pumphouse-web` to take effect.
 DOSATRON_INSTALLED = False
+DOSATRON_REMOVED_TS = '2026-12-22T10:15:00'
+# Filter-only delivery rate, applied to pressure-HIGH flow time (monitor/filter_flow.py).
+# Owner estimate 3.5-4; night-time sensor readings on 2026-12-23 showed ~4.1.
+FILTER_FLOW_GPM = 3.75
 
 
 def water_mode(bypass_on: bool) -> str:

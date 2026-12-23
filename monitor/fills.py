@@ -3,7 +3,7 @@ Recent-fills table for /water (/api/fills).
 
 A "fill" is one contiguous inflow episode: dosatron click bursts and/or bypass
 flow-cycle records (FFT-detected), merged when the gap between them is under
-FILL_MERGE_GAP_S. Per fill we report type (dosatron / bypass / mixed), gallons
+FILL_MERGE_GAP_S. Per fill we report type (dosatron / bypass / filter / mixed), gallons
 in, flowing time, clicks, tank before/after, ppm before/after, purge, and car
 count, plus estimated house use (gallons in minus tank gain). Gallons are estimates: clicks x GALLONS_PER_CLICK, bypass flow seconds x
 calibrated bypass GPM.
@@ -139,12 +139,12 @@ def recent_fills(hours: float = 24.0) -> 'list[dict]':
     """Fills in the last `hours`, newest first."""
     from monitor.web_water2 import _click_times, _bypass_flow_records
     from monitor.dosatron import GALLONS_PER_CLICK
-    from monitor.bypass_calibration import get_calibrated_bypass_gpm
+    from monitor.filter_flow import flow_gpm
     from monitor.chlorine import read_ppm_history
 
     now = time.time()
     start = now - hours * 3600
-    gpm = get_calibrated_bypass_gpm()
+    gpm = flow_gpm()
 
     from monitor.dosatron import _fill_pressure_windows
     eps = _episodes(_click_times(start, now), _bypass_flow_records(start, now),
@@ -166,6 +166,10 @@ def recent_fills(hours: float = 24.0) -> 'list[dict]':
 
     cycle_audio, flow_audio = _audio_index(start - 3600)
 
+    from monitor.config import EVENTS_FILE
+    from monitor.fill_rate import _read_csv, _removed_since
+    removed_ts = _removed_since(_read_csv(EVENTS_FILE))
+
     out = []
     for f in fills:
         audio = []
@@ -174,7 +178,7 @@ def recent_fills(hours: float = 24.0) -> 'list[dict]':
                 for ws, _we in e.get('wins', []):
                     audio += [('/api/dosatron/cycles/' + n) for t, n in cycle_audio if abs(t - ws) <= 5]
             else:
-                audio += [('/api/dosatron/flow_cycles/' + n) for t, n in flow_audio if abs(t - e['start']) <= 5]
+                audio += [('/api/dosatron/flow_cycles/' + n) for t, n in flow_audio if e['start'] - 60 <= t <= e['end']]
         audio = list(dict.fromkeys(audio))
         clicks = sum(e['clicks'] for e in f['eps'])
         dos_wins = {w for e in f['eps'] if e['kind'] == 'dosatron' for w in e.get('wins', [])}
@@ -184,6 +188,13 @@ def recent_fills(hours: float = 24.0) -> 'list[dict]':
         byp_gal = byp_s / 60.0 * gpm
         kinds = {e['kind'] for e in f['eps']}
         kind = 'mixed' if len(kinds) > 1 else kinds.pop()
+
+        # Audio-detected flow is only 'bypass' if the relay was actually ON;
+        # with the dosatron removed and relay OFF it is filter-only water.
+        if kind == 'bypass' and removed_ts and f['start'] >= removed_ts:
+            snap = _nearest(snaps, f['start'], False) or _nearest(snaps, f['start'], True)
+            if not snap or (snap.get('relay_bypass') or '').upper() != 'ON':
+                kind = 'filter'
 
         before = _nearest(snaps, f['start'], True)
         after = _nearest(snaps, f['end'], False)

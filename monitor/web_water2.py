@@ -34,7 +34,8 @@ from monitor.config import (
 from monitor.gpio_helpers import read_float_sensor, FLOAT_STATE_CALLING
 from monitor.relay import get_all_relay_status
 from monitor.chlorine import read_chlorine_ppm_state, blend_ppm, dose_summary
-from monitor.bypass_calibration import get_calibrated_bypass_gpm, get_calibration_status
+from monitor.bypass_calibration import get_calibration_status
+from monitor.filter_flow import flow_gpm, flow_windows, removed_unix, is_flowing as _pressure_flowing
 
 water2_bp = Blueprint('water2', __name__)
 
@@ -196,6 +197,11 @@ def _click_times(start_unix: float, end_unix: float) -> 'list[float]':
     while the pump is off don't show up as live "flow" here but not in the logged
     gallons — previously this read every raw detection unfiltered.
     """
+    _r = removed_unix()
+    if _r is not None:
+        end_unix = min(end_unix, _r)
+        if start_unix >= end_unix:
+            return []
     from monitor.dosatron import JSONL_FILE, _pressure_high_windows
     out = []
     try:
@@ -234,6 +240,11 @@ def _bypass_flow_records(start_unix: float, end_unix: float,
     [start_unix, end_unix], read from flow_cycles.jsonl via tail read (mirrors
     _click_times). Each record is one continuous FFT-detected flow episode —
     the bypass-mode analog of a dosatron click burst."""
+    _r = removed_unix()
+    if _r is not None and end_unix > _r:   # filter-only: pressure windows
+        older = _bypass_flow_records(start_unix, _r) if start_unix < _r else []
+        return older + [{'start': a, 'end': b, 'duration_s': b - a}
+                        for a, b in flow_windows(max(start_unix, _r), end_unix)]
     from monitor.dosatron import FLOW_CYCLES_JSONL as _FCJ
     out = []
     try:
@@ -357,7 +368,7 @@ def api_flow_status():
     bypass_on     = relay_status.get('bypass') == 'ON'
     override_on   = relay_status.get('supply_override') == 'ON'
     float_calling = read_float_sensor() == FLOAT_STATE_CALLING
-    bypass_gpm    = get_calibrated_bypass_gpm()
+    bypass_gpm    = flow_gpm()
     # Flow (FFT) accounting applies in bypass AND filter-only mode (no dosatron clicks).
     flow_mode     = bypass_on or not _DOSATRON_INSTALLED
 
@@ -402,7 +413,7 @@ def api_flow_status():
         'chlorine_ppm_est':     None,
         'chlorine_est_age_min': None,
         'bypass_gallons_delivered': None,
-        'bypass_gpm_calibrated': get_calibration_status()['calibrated'],
+        'bypass_gpm_calibrated': _DOSATRON_INSTALLED and get_calibration_status()['calibrated'],
     }
 
     # Current tank level — same live source the graph uses. dos_estimate.json is
@@ -487,7 +498,7 @@ def api_flow_status():
 
         win_clicks = _click_times(win_start, win_end)
         dos_gallons = round(len(win_clicks) * _GPK, 1)
-        result['duty_window_dosatron_gallons'] = dos_gallons
+        result['duty_window_dosatron_gallons'] = dos_gallons if (_DOSATRON_INSTALLED or win_clicks) else None
         result['duty_window_dosatron_clicks']  = len(win_clicks)
         dos_active_buckets = len({int((t - win_start) // 30) for t in win_clicks})
         dos_active_s = dos_active_buckets * 30
@@ -593,6 +604,8 @@ def api_flow_status():
                 result['is_flowing'] = json.load(f).get('state') == 'flowing'
         except Exception:
             pass
+        if not _DOSATRON_INSTALLED:
+            result['is_flowing'] = _pressure_flowing()
         if result['is_flowing']:
             result['gpm'] = bypass_gpm
 
@@ -954,6 +967,7 @@ def water2_status():
     .fills-card th:first-child, .fills-card td:first-child {{ text-align: left; }}
     .fills-card .k-dosatron {{ color: #7fd4a0; }}
     .fills-card .k-bypass {{ color: #ffb74d; }}
+    .fills-card .k-filter {{ color: #7aa4d8; }}
     .fills-card .k-mixed {{ color: #ce93d8; }}
     .fills-card .up   {{ color: #7fd4a0; }}
     .fills-card .down {{ color: #ef5350; }}
@@ -1022,7 +1036,7 @@ def water2_status():
     </div>
     <div class="flow-row" id="flow-bypassgal-row" style="display:none">
       <div style="width:10px"></div>
-      <span class="flow-label">Bypass water:</span>
+      <span class="flow-label" id="flow-bypassgal-label">Bypass water:</span>
       <span class="flow-value" id="flow-bypassgal-text">&mdash;</span>
     </div>
     <div class="flow-row" id="flow-used-row" style="display:none">
@@ -1082,12 +1096,12 @@ def water2_status():
     <h3>Fills, last 24h</h3>
     <table>
       <thead><tr>
-        <th>Start</th><th>Type</th><th>Gal in</th><th>Duration</th><th>GPM</th><th>Clicks</th>
+        <th>Start</th><th>Type</th><th>Gal in</th><th>Duration</th><th>GPM</th><th>Clicks / audio</th>
         <th>Tank gal</th><th>House gal</th><th>ppm</th><th>Purge</th><th>Cars</th>
       </tr></thead>
       <tbody id="fills-body"><tr><td colspan="11">Loading&hellip;</td></tr></tbody>
     </table>
-    <div class="flow-ts">GPM = gallons &divide; duration, so it's rough (bypass GPM is the assumed/calibrated rate; dosatron includes idle time in the pressure window). Gallons are estimates (clicks &times; gal/click; bypass flow time &times; GPM). Tank: sensor readings before and after the fill, ~ = estimate. House gal = gal in minus tank gain (needs real tank readings before and after; &plusmn;~6 gal sensor steps). ppm is the rough model.</div>
+    <div class="flow-ts">GPM = gallons &divide; duration, so it's rough (bypass GPM is the assumed/calibrated rate; dosatron includes idle time in the pressure window). Gallons are estimates (clicks &times; gal/click; bypass flow time &times; GPM; filter-only: pressure-HIGH time while filling &times; assumed GPM). Tank: sensor readings before and after the fill, ~ = estimate. House gal = gal in minus tank gain (needs real tank readings before and after; &plusmn;~6 gal sensor steps). ppm is the rough model.</div>
   </div>
   {controls_html}
   {maint_html}
@@ -1261,7 +1275,10 @@ def water2_status():
           // data has accumulated, a calibrated rate from real tank readings
           // (monitor.bypass_calibration) — label whichever it currently is.
           const isBypass = d.mode === 'bypass' || d.mode === 'filter_only';
-          const bypassGpmTag = d.bypass_gpm_calibrated ? 'Bypass GPM (calibrated):' : 'Bypass GPM (assumed):';
+          const flowName = d.mode === 'filter_only' ? 'Filter' : 'Bypass';
+          const bypassGpmTag = flowName + (d.bypass_gpm_calibrated ? ' GPM (calibrated):' : ' GPM (assumed):');
+          document.getElementById('flow-bypassgal-label').textContent =
+            d.mode === 'filter_only' ? 'Filtered water:' : 'Bypass water:';
           const gpmLabel = document.getElementById('flow-gpm-label');
           if (d.gpm !== null && d.gpm !== undefined) {{
             gpmRow.style.display = '';
@@ -1410,7 +1427,7 @@ def water2_status():
             ppmRow.style.display = '';
             let pv = '~' + d.chlorine_ppm_est.toFixed(1) + ' ppm?';
             if ((d.bypass_on || d.mode === 'filter_only') && d.bypass_gallons_delivered !== null && d.bypass_gallons_delivered !== undefined) {{
-              pv += ' (' + d.bypass_gallons_delivered + ' gal bypass delivered)';
+              pv += ' (' + d.bypass_gallons_delivered + (d.mode === 'filter_only' ? ' gal untreated delivered)' : ' gal bypass delivered)');
             }} else if (d.chlorine_est_age_min !== null && d.chlorine_est_age_min !== undefined) {{
               pv += ' (updated ' + (d.chlorine_est_age_min < 1 ? 'just now' : d.chlorine_est_age_min + 'm ago') + ')';
             }}
@@ -1555,8 +1572,9 @@ def water2_status():
           // Click count links to the pump-cycle recording; bypass-only fills (no clicks)
           // get a play glyph instead. Extra recordings in a merged fill follow as +2, +3...
           const listen = f => {{
-            const label = f.kind === 'bypass' ? '\u25B6' : f.clicks;
-            if (!f.audio.length) return f.kind === 'bypass' ? dash : label;
+            const audioOnly = f.kind === 'bypass' || f.kind === 'filter';
+            const label = audioOnly ? '\u25B6' : f.clicks;
+            if (!f.audio.length) return audioOnly ? dash : label;
             return f.audio.map((u, j) =>
               '<a href="' + u + '" target="_blank" style="color:inherit">' + (j === 0 ? label : '+' + (j + 1)) + '</a>'
             ).join(' ');

@@ -48,6 +48,7 @@ from monitor.config import (
     TANK_URL,
 )
 from monitor.relay import get_all_relay_status
+from monitor.config import water_mode
 from monitor.occupancy import (
     get_checkin_datetime,
     get_next_reservation,
@@ -685,7 +686,7 @@ def render_epaper_jpg(
             cy = iy + icon_sz // 2
             draw_weather_icon_color(draw, code, cx, cy, icon_sz)
 
-    # Status overlay: Override ON / float state / bypass (tenant=no view only)
+    # Status overlay: Override ON / float state / water mode (tenant=no view only)
     if tenant_override == 'no':
         try:
             _relay     = get_all_relay_status()
@@ -699,8 +700,9 @@ def render_epaper_jpg(
                 _status = 'FULL'
             else:
                 _status = None
-            if _bypass_on:
-                _status = (_status + '/BYPASS') if _status else '/BYPASS'
+            _mode = {'bypass': 'BYPASS', 'dosatron': 'DOSATRON',
+                     'filter_only': 'FILTER'}[water_mode(_bypass_on)]
+            _status = (_status + '/' + _mode) if _status else _mode
             _NUM_WORDS = ['Zero','One','Two','Three','Four','Five',
                           'Six','Seven','Eight','Nine','Ten']
             if _status:
@@ -780,11 +782,11 @@ def render_epaper_jpg(
     try:
         from monitor.chlorine import read_chlorine_ppm_state, blend_ppm
         from monitor.dosatron import sum_flow_seconds
-        from monitor.bypass_calibration import get_calibrated_bypass_gpm
+        from monitor.filter_flow import flow_gpm
         _ppm, _ppm_ts = read_chlorine_ppm_state()
-        if get_all_relay_status().get('bypass') == 'ON' and tank_gallons:
+        if water_mode(get_all_relay_status().get('bypass') == 'ON') != 'dosatron' and tank_gallons:
             _flow_s = sum_flow_seconds(_ppm_ts, time.time())
-            _gal    = _flow_s / 60.0 * get_calibrated_bypass_gpm()
+            _gal    = _flow_s / 60.0 * flow_gpm()
             _ppm    = blend_ppm(_ppm, _gal, tank_gallons, 0.0)
     except Exception:
         _ppm = None

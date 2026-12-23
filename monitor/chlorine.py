@@ -38,6 +38,7 @@ from monitor.config import (
 )
 from monitor.bypass_calibration import get_calibrated_bypass_gpm
 from monitor.history import iter_history
+from monitor.filter_flow import flow_gpm, flow_windows, removed_unix
 
 CHLORINE_PPM_STATE_FILE = DATA_DIR / 'chlorine_ppm_state.json'
 CHLORINE_PPM_HISTORY_FILE = DATA_DIR / 'chlorine_ppm_history.jsonl'
@@ -80,7 +81,7 @@ def update_chlorine_ppm_estimate(dosatron_gallons: float, bypass_flowing_seconds
         return
     ppm, _ = read_chlorine_ppm_state()
     ppm = blend_ppm(ppm, dosatron_gallons, tank_gallons, CHLORINE_STEADY_STATE_PPM)
-    bypass_gallons = bypass_flowing_seconds / 60.0 * get_calibrated_bypass_gpm() if bypass_flowing_seconds else 0.0
+    bypass_gallons = bypass_flowing_seconds / 60.0 * flow_gpm() if bypass_flowing_seconds else 0.0
     ppm = blend_ppm(ppm, bypass_gallons * CHLORINE_BYPASS_DEMAND_MULTIPLIER, tank_gallons, 0.0)
     _write_state(ppm)
 
@@ -221,6 +222,10 @@ def ppm_series_by_day(snapshots_csv: 'str | None' = None) -> dict:
         except Exception:
             pass
         episodes.sort()
+        removed = removed_unix()
+        if removed is not None:   # filter era: pressure windows replace audio
+            episodes = [e for e in episodes if e[0] < removed]
+            episodes += flow_windows(removed, datetime.now().timestamp())
 
         # Manual pours, as (unix, raw_ppm_bump) — re-applied at their own place in
         # the timeline so the replayed series matches the live state.
@@ -280,7 +285,7 @@ def ppm_series_by_day(snapshots_csv: 'str | None' = None) -> dict:
                             ppm += additions[a_i][1]
                         a_i += 1
                     ppm = blend_ppm(ppm, dos, tank, CHLORINE_STEADY_STATE_PPM)
-                    byp_eff = byp_s / 60.0 * gpm * CHLORINE_BYPASS_DEMAND_MULTIPLIER
+                    byp_eff = byp_s / 60.0 * (flow_gpm() if removed and unix > removed else gpm) * CHLORINE_BYPASS_DEMAND_MULTIPLIER
                     ppm = blend_ppm(ppm, byp_eff, tank, 0.0)
                     steps.append((unix, dos, byp_eff, tank))
                     series[ts.strftime('%Y-%m-%d')] = round(ppm, 2)
@@ -359,7 +364,7 @@ def _throughput_gallons_since(start_unix: float, end_unix: float) -> float:
     try:
         from monitor.dosatron import count_clicks, sum_flow_seconds, GALLONS_PER_CLICK
         total += count_clicks(start_unix, end_unix) * GALLONS_PER_CLICK
-        total += sum_flow_seconds(start_unix, end_unix) / 60.0 * get_calibrated_bypass_gpm()
+        total += sum_flow_seconds(start_unix, end_unix) / 60.0 * flow_gpm()
     except Exception:
         pass
     return total
@@ -607,7 +612,7 @@ def reconcile_fills_ppm(rows: 'list | None' = None) -> list:
         rows = compute_fill_rates()
     applied = _read_fills_applied()
     done = []
-    gpm = get_calibrated_bypass_gpm()
+    gpm = flow_gpm()
     for r in rows:
         if r.get('status') != 'final' or r.get('mode') != 'filter_only' or r['start_ts'] in applied:
             continue

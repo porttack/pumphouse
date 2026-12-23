@@ -188,6 +188,10 @@ def count_clicks(start_unix: float, end_unix: float) -> int:
     Each entry in detections.jsonl is one Dosatron firing ≈ one gallon.
     Returns 0 on any error so callers can treat 0 as "unknown".
     """
+    from monitor.filter_flow import removed_unix
+    _r = removed_unix()
+    if _r is not None:   # any "click" after removal is noise
+        end_unix = min(end_unix, _r)
     try:
         start_dt = datetime.fromtimestamp(start_unix)
         end_dt   = datetime.fromtimestamp(end_unix)
@@ -226,6 +230,11 @@ def sum_flow_seconds(start_unix: float, end_unix: float) -> float:
     Each entry in flow_cycles.jsonl is one continuous flow episode. Returns
     0.0 on any error/missing file so callers can treat 0 as "no flow".
     """
+    from monitor.filter_flow import removed_unix, flow_windows
+    _r = removed_unix()
+    if _r is not None and end_unix > _r:   # filter-only: pressure, not audio
+        after = sum(e - s for s, e in flow_windows(max(start_unix, _r), end_unix))
+        return after + (sum_flow_seconds(start_unix, _r) if start_unix < _r else 0.0)
     total = 0.0
     try:
         with open(FLOW_CYCLES_JSONL) as f:
@@ -366,6 +375,10 @@ def _sum_pressure_high_clicks(start_unix: float, end_unix: float) -> int:
     × detections) and can take minutes over a multi-week range).
     Returns 0 on any error.
     """
+    from monitor.filter_flow import removed_unix
+    _r = removed_unix()
+    if _r is not None:
+        end_unix = min(end_unix, _r)
     windows = _pressure_high_windows(start_unix, end_unix)
     if not windows:
         return 0
@@ -595,8 +608,8 @@ def _on_bypass_flow_complete(start_ts: datetime, end_ts: datetime,
         notes += ", Mode: filter-only"
 
     try:
-        from monitor.bypass_calibration import get_calibrated_bypass_gpm
-        bypass_gpm = get_calibrated_bypass_gpm()
+        from monitor.filter_flow import flow_gpm
+        bypass_gpm = flow_gpm()
     except Exception:
         bypass_gpm = _BYPASS_GPM
 

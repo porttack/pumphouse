@@ -45,6 +45,7 @@ from monitor.tank import get_tank_data
 from monitor.ambient_weather import get_weather_data
 from monitor.pumphouse_temp import read_pumphouse_temp
 from monitor.logger import log_event, log_snapshot
+from monitor.filter_flow import flow_gpm, removed_unix
 from monitor.chlorine import update_chlorine_ppm_estimate
 from monitor.bypass_calibration import (
     record_snapshot as _record_bypass_calibration,
@@ -1579,7 +1580,7 @@ class SimplifiedMonitor:
                     _bypass_flow_secs = _sum_bypass_flow_seconds(
                         self.snapshot_tracker.start_time, current_time
                     )
-                    _bypass_gal = round(_bypass_flow_secs / 60.0 * _get_calibrated_bypass_gpm(), 2)
+                    _bypass_gal = round(_bypass_flow_secs / 60.0 * flow_gpm(), 2)
                     _gallons_in = round(_dosatron_gal + _bypass_gal, 2)
                     _gallons_used = (
                         max(0.0, round(_gallons_in - tank_gallons_delta, 1))
@@ -1846,6 +1847,10 @@ class SimplifiedMonitor:
                         for ws, we in _intersect_windows(_wins, [(self._dos_est_base_time, current_time)])
                     )
                     _since_gal = round(_since_clicks * _DOSATRON_GPK, 2)
+                    if removed_unix() is not None:
+                        # Filter-only: no clicks, so advance on pressure flow time.
+                        _since_gal = round(_sum_bypass_flow_seconds(
+                            self._dos_est_base_time, current_time) / 60.0 * flow_gpm(), 2)
 
                 if self._dos_est_gallons is not None:
                     _write_dos_estimate(self._dos_est_gallons + _since_gal,
@@ -1880,7 +1885,7 @@ class SimplifiedMonitor:
                                 self._auto_on_hold_reading = self.state.tank_gallons
                                 self._auto_on_hold_time = current_time
                                 _dos_msg = (
-                                    f'Dosatron safety shutoff: est. {_dos_est:.0f} gal '
+                                    f'{"Filter-flow" if removed_unix() else "Dosatron safety"} shutoff: est. {_dos_est:.0f} gal '
                                     f'>= {_dos_thr:.0f}'
                                 )
                                 _dos_fill = _fill_summary_note(self.state.tank_gallons)
@@ -1893,7 +1898,7 @@ class SimplifiedMonitor:
                                         self.notification_manager.can_notify('override_shutoff_safety')):
                                     _dos_title = (f"Est. {_dos_est:.0f} gal - Fill to {_ft:.0f} done"
                                                   if _ft is not None
-                                                  else f"Est. {_dos_est:.0f} gal - Dosatron Safety Shutoff")
+                                                  else f"Est. {_dos_est:.0f} gal - Estimated-Level Shutoff")
                                     self.send_alert(
                                         'NOTIFY_TANK_FULL',
                                         _dos_title,
