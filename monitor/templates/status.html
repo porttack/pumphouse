@@ -322,6 +322,11 @@
 <body>
     <div class="container">
         <h1>PUMPHOUSE SYSTEM STATUS <span style="font-size: 14px; color: #888; font-weight: normal;">v{{ version }}</span></h1>
+        {% if pending_updates and (pending_updates.total or pending_updates.reboot_required) %}
+        <div style="background:#5c4a00; border:1px solid #d9a400; color:#ffe08a; padding:8px 12px; border-radius:6px; margin:8px 0; font-size:14px;">
+            &#9888; System updates available: {{ pending_updates.total }} package{{ '' if pending_updates.total == 1 else 's' }}{% if pending_updates.security %} ({{ pending_updates.security }} security){% endif %}{% if pending_updates.reboot_required %} &middot; reboot required{% endif %}. Not installed automatically &mdash; run <code>sudo apt update &amp;&amp; sudo apt upgrade</code> when you choose.
+        </div>
+        {% endif %}
         <div class="timestamp">Last Updated: {{ now.strftime('%Y-%m-%d %H:%M:%S') }} (<span id="age">just now</span>) &middot; <a href="/water" style="color:#4CAF50; text-decoration:none;">Water</a> &middot; <a href="/timelapse" style="color:#4CAF50; text-decoration:none;">Timelapses</a>{% if snapshot_url %} &middot; <a href="{{ snapshot_url }}" style="color:#4CAF50; text-decoration:none;">Now</a>{% endif %} &middot; <a href="/weather" style="color:#4CAF50; text-decoration:none;">Tides</a> &middot; <a href="https://onblackberryhill.com/internet" style="color:#4CAF50; text-decoration:none;">Uptime</a> &middot; <a href="/sitemap" style="color:#4CAF50; text-decoration:none;">Sitemap</a> &middot; <a href="https://github.com/porttack/pumphouse" target="_blank" style="color:#4CAF50; text-decoration:none;">GitHub</a></div>
         <script>
             var _loaded = Date.now();

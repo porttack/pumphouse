@@ -68,6 +68,7 @@ from monitor.occupancy import (
 )
 from monitor.gph_calculator import get_cached_gph, format_gph_for_display
 from monitor import ring_camera
+from monitor.sysupdates import get_pending_updates
 
 # Matplotlib imports for chart generation
 import matplotlib
@@ -2528,6 +2529,7 @@ def dashboard():
 
     return render_template('status.html',
                          version=__version__,
+                         pending_updates=get_pending_updates(),
                          sensor_data=sensor_data,
                          outdoor_weather=outdoor_weather,
                          weather_dashboard_url=AMBIENT_WEATHER_DASHBOARD_URL,
