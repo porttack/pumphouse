@@ -4,6 +4,7 @@ Web dashboard for pumphouse monitoring system
 Serves HTTPS on port 6443 with basic authentication
 """
 import os
+import re
 from contextlib import closing
 from monitor.history import iter_history
 import csv
@@ -2704,11 +2705,19 @@ def ping():
     return 'ok', 200
 
 
+def _local_path(target, default='/dashboard'):
+    """Return target only if it is a plain same-site path (safe to put in HTML)."""
+    if target and re.fullmatch(r'/(?!/)[A-Za-z0-9_\-./?=&%]*', target):
+        return target
+    return default
+
+
 @app.route('/watch/pressure_low')
+@requires_auth
 def watch_pressure_low():
     """Toggle the temporary pressure-LOW ntfy alert on or off."""
     enable = request.args.get('enable', '1')
-    back = request.args.get('back', '/dashboard')
+    back = _local_path(request.args.get('back'))
     if enable == '1':
         PRESSURE_LOW_WATCH_FILE.parent.mkdir(parents=True, exist_ok=True)
         PRESSURE_LOW_WATCH_FILE.touch()
@@ -2740,10 +2749,11 @@ def watch_pressure_low():
     """
 
 @app.route('/watch/bypass_flow')
+@requires_auth
 def watch_bypass_flow():
     """Toggle bypass-flow-cycle ntfy alerts on or off."""
     enable = request.args.get('enable', '1')
-    back   = request.args.get('back', '/dashboard')
+    back   = _local_path(request.args.get('back'))
     if enable == '1':
         BYPASS_FLOW_WATCH_FILE.parent.mkdir(parents=True, exist_ok=True)
         BYPASS_FLOW_WATCH_FILE.touch()
@@ -2769,7 +2779,7 @@ def control(token):
     """
     Relay control endpoint: secret token AND (logged in OR maintenance sharing on).
     """
-    back = request.args.get('back', '/dashboard')
+    back = _local_path(request.args.get('back'))
     action_taken = None
     success = False
 
