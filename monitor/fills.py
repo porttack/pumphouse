@@ -21,6 +21,7 @@ PURGE_MARGIN_S = 60        # a PURGE event this close to a fill counts as in it
 SNAP_MAX_AGE_S = 1800       # snapshot must be this near a fill to supply cars/tank
 BACKFLUSH_MIN_GAL = 100     # water leaving the tank in ~30 min overnight
 BACKFLUSH_END_HOUR = 5      # carbon filter backflushes run between midnight and this
+STEP_NOISE_GAL = 20         # changes under this are a single ~12.7 gal sensor step
 
 
 def _snapshot_rows(start_unix: float, end_unix: float) -> 'list[dict]':
@@ -121,6 +122,22 @@ def _audio_index(start_unix: float) -> 'tuple[list, list]':
             load(FLOW_CYCLES_JSONL, 'start_ts', FLOW_CYCLES_DIR))
 
 
+def _blip_times(snaps: 'list[dict]') -> 'set[float]':
+    """Snapshot times whose reading is suspect: up one sensor step, then back."""
+    runs = []       # [gallons, [times]] for each stretch of equal readings
+    for r in snaps:
+        v = (r.get('tank_gallons') or '').strip()
+        if not v:
+            continue
+        v = float(v)
+        if runs and runs[-1][0] == v:
+            runs[-1][1].append(r['_ts'])
+        else:
+            runs.append([v, [r['_ts']]])
+    return {t for a, b, c in zip(runs, runs[1:], runs[2:])
+            if 0 < b[0] - a[0] < STEP_NOISE_GAL and c[0] <= a[0] for t in b[1]}
+
+
 def _nearest(rows, ts, before: bool):
     best = None
     for r in rows:
@@ -175,6 +192,7 @@ def recent_fills(hours: float = 24.0) -> 'list[dict]':
     snaps = _snapshot_rows(start - 3600, now)
     purges = _purge_times(start - 600, now)
     ppm_pts = read_ppm_history(start - 3600, now)
+    blips = _blip_times(snaps)
 
     cycle_audio, flow_audio = _audio_index(start - 3600)
 
@@ -234,9 +252,20 @@ def recent_fills(hours: float = 24.0) -> 'list[dict]':
 
         # House use during the fill (water balance): gallons in minus tank gain.
         # Needs real sensor readings on both sides; a guessed 'after' says nothing.
-        house_gal = None
+        house_gal, flat, suspect = None, False, False
         if tank_before is not None and tank_after is not None:
-            house_gal = round(max(0.0, dos_gal + byp_gal - (tank_after - tank_before)), 1)
+            gain = tank_after - tank_before
+            out_gal = dos_gal + byp_gal - gain
+            # A backflush can dip the tank and refill it to where it started.
+            levels = [tank_before, tank_after] + [
+                v for r in snaps if f['start'] <= r['_ts'] <= f['end']
+                for v in [_tank(r)] if v is not None]
+            flat = max(levels) - min(levels) < 1
+            if flat or (gain > 0 and out_gal < 2 * STEP_NOISE_GAL):
+                house_gal = 0       # needle didn't move, or a rise within noise
+            else:
+                house_gal = round(max(0.0, out_gal), 1)
+            suspect = before['_ts'] in blips or after['_ts'] in blips
 
         # Cars: nearest non-blank vehicle_count to the fill (camera is daytime-only).
         cars = None
@@ -266,6 +295,8 @@ def recent_fills(hours: float = 24.0) -> 'list[dict]':
             'tank_after': None if tank_after is None else round(tank_after),
             'tank_guess': tank_guess,
             'house_gallons': house_gal,
+            'tank_flat': flat,
+            'tank_suspect': suspect,
             'ppm_before': None if ppm_b is None else round(ppm_b, 1),
             'ppm_after': None if ppm_a is None else round(ppm_a, 1),
             'purge': any(f['start'] - PURGE_MARGIN_S <= p <= f['end'] + PURGE_MARGIN_S for p in purges),

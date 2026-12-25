@@ -655,9 +655,9 @@ def api_flow_status():
 def api_fills():
     """Fills (contiguous inflow episodes) over the last `hours` (default 24)."""
     from monitor.fills import recent_fills, daily_fills
-    hours = min(max(request.args.get('hours', 24, type=float), 1), 720)
+    hours = min(max(request.args.get('hours', 24, type=float), 1), 2880)
     if hours > 168:   # longer ranges are one row per day
-        resp = jsonify({'hours': hours, 'daily': True, 'fills': daily_fills(30)})
+        resp = jsonify({'hours': hours, 'daily': True, 'fills': daily_fills(120 if hours > 720 else 30)})
     else:
         resp = jsonify({'hours': hours, 'fills': recent_fills(hours)})
     resp.headers['Cache-Control'] = 'no-store'
@@ -1103,7 +1103,8 @@ def water2_status():
       <span style="float:right;font-weight:400">
         <a href="#" class="fills-range" data-h="72" style="color:#7aa4d8;margin-right:10px">3 days</a>
         <a href="#" class="fills-range" data-h="168" style="color:#7aa4d8;margin-right:10px">1 week</a>
-        <a href="#" class="fills-range" data-h="720" style="color:#7aa4d8">1 month</a>
+        <a href="#" class="fills-range" data-h="720" style="color:#7aa4d8;margin-right:10px">1 month</a>
+        <a href="#" class="fills-range" data-h="2880" style="color:#7aa4d8">4 months</a>
       </span></h3>
     <table>
       <thead><tr>
@@ -1112,7 +1113,7 @@ def water2_status():
       </tr></thead>
       <tbody id="fills-body"><tr><td colspan="12">Loading&hellip;</td></tr></tbody>
     </table>
-    <div class="flow-ts">GPM = gallons &divide; duration, so it's rough (bypass GPM is the assumed/calibrated rate; dosatron includes idle time in the pressure window). Gallons are estimates (clicks &times; gal/click; bypass flow time &times; GPM; filter-only: pressure-HIGH time while filling &times; assumed GPM). Tank: sensor readings before and after the fill, ~ = estimate. Gal out = gal in minus tank gain (needs real tank readings before and after; &plusmn;~6 gal sensor steps). ppm is the rough model.</div>
+    <div class="flow-ts">GPM = gallons &divide; duration, so it's rough (bypass GPM is the assumed/calibrated rate; dosatron includes idle time in the pressure window). Gallons are estimates (clicks &times; gal/click; bypass flow time &times; GPM; filter-only: pressure-HIGH time while filling &times; assumed GPM). Tank: sensor readings before and after the fill, ~ = estimate. Gal out = gal in minus tank gain (needs real tank readings before and after), 0 if the tank didn't move. The sensor moves in ~13 gal steps. <span style="color:#ffe135">Yellow</span> = a reading that went up one step and came back, so the rise (and any Gal out from it) probably didn't happen. ppm is the rough model.</div>
   </div>
   {controls_html}
   {maint_html}
@@ -1562,9 +1563,9 @@ def water2_status():
         }});
     }});
 
-    const fillsRanges = {{72: '3 days', 168: '1 week', 720: '1 month'}};
-    // ?fills=3d|1w|1m picks the table range (bookmarkable); else the last choice.
-    const fillsParams = {{'3d': 72, '1w': 168, '1m': 720}};
+    const fillsRanges = {{72: '3 days', 168: '1 week', 720: '1 month', 2880: '4 months'}};
+    // ?fills=3d|1w|1m|4m picks the table range (bookmarkable); else the last choice.
+    const fillsParams = {{'3d': 72, '1w': 168, '1m': 720, '4m': 2880}};
     let fillsHours = fillsParams[new URLSearchParams(location.search).get('fills')]
       || +localStorage.getItem('fillsHours');
     if (!fillsRanges[fillsHours]) fillsHours = 72;
@@ -1580,7 +1581,7 @@ def water2_status():
         a.setAttribute('href', u.pathname + u.search);
       }});
       document.getElementById('fills-span').textContent = fillsRanges[fillsHours];
-      document.getElementById('fills-when').textContent = fillsHours === 720 ? 'Date' : 'Start';
+      document.getElementById('fills-when').textContent = fillsHours >= 720 ? 'Date' : 'Start';
       document.querySelectorAll('.fills-range').forEach(a => {{
         a.style.textDecoration = +a.dataset.h === fillsHours ? 'underline' : 'none';
       }});
@@ -1641,6 +1642,7 @@ def water2_status():
                 + (t.getMonth() + 1) + '/' + t.getDate() + ' '
                 + t.toLocaleTimeString('en-US', {{hour: 'numeric', minute: '2-digit'}});
             }}
+            const sus = f.tank_suspect ? ' style="color:#ffe135"' : '';
             const afterVal = f.tank_after !== null ? f.tank_after : f.tank_guess;
             const tankBefore = f.tank_before !== null ? f.tank_before : dash;
             const after = f.tank_after !== null ? f.tank_after
@@ -1649,14 +1651,14 @@ def water2_status():
               ? f.gallons_in + ' (' + f.dosatron_gallons + ' + ' + f.bypass_gallons + ')'
               : f.gallons_in;
             return '<tr><td>' + when + '</td>'
-              + '<td>' + (f.house_gallons === null || f.house_gallons === undefined ? dash : '~' + f.house_gallons) + '</td>'
-              + '<td' + trend(f.house_gallons === undefined ? null : f.house_gallons, f.gallons_in) + '>' + gal + '</td>'
+              + '<td' + sus + '>' + (f.house_gallons === null || f.house_gallons === undefined ? dash : '~' + f.house_gallons) + '</td>'
+              + '<td' + trend(f.house_gallons === undefined || f.tank_flat || f.tank_suspect ? null : f.house_gallons, f.gallons_in) + '>' + gal + '</td>'
               + '<td class="k-' + f.kind + '">' + typeLabel(f) + '</td>'
               + '<td>' + mmss(f.flow_seconds) + '</td>'
               + '<td>' + (f.gpm === null ? dash : f.gpm.toFixed(1)) + '</td>'
               + '<td>' + listen(f) + '</td>'
               + '<td>' + v(f.peak_hz) + '</td>'
-              + '<td' + trend(f.tank_before, afterVal) + '>' + tankBefore + arrow + after + '</td>'
+              + '<td' + trend(f.tank_before, afterVal) + sus + '>' + tankBefore + arrow + after + '</td>'
               + '<td' + trend(f.ppm_before, f.ppm_after) + '>' + v(f.ppm_before) + arrow + v(f.ppm_after) + '</td>'
               + '<td>' + (f.purge ? 'yes' : '') + '</td>'
               + '<td>' + v(f.cars) + '</td></tr>';
