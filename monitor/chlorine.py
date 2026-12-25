@@ -38,7 +38,7 @@ from monitor.config import (
 )
 from monitor.bypass_calibration import get_calibrated_bypass_gpm
 from monitor.history import iter_history
-from monitor.filter_flow import flow_gpm, flow_windows, removed_unix
+from monitor.filter_flow import flow_gpm, weighted_windows, removed_unix
 
 CHLORINE_PPM_STATE_FILE = DATA_DIR / 'chlorine_ppm_state.json'
 CHLORINE_PPM_HISTORY_FILE = DATA_DIR / 'chlorine_ppm_history.jsonl'
@@ -225,7 +225,7 @@ def ppm_series_by_day(snapshots_csv: 'str | None' = None) -> dict:
         removed = removed_unix()
         if removed is not None:   # filter era: pressure windows replace audio
             episodes = [e for e in episodes if e[0] < removed]
-            episodes += flow_windows(removed, datetime.now().timestamp())
+            episodes += weighted_windows(removed, datetime.now().timestamp())
 
         # Manual pours, as (unix, raw_ppm_bump) — re-applied at their own place in
         # the timeline so the replayed series matches the live state.
@@ -274,10 +274,10 @@ def ppm_series_by_day(snapshots_csv: 'str | None' = None) -> dict:
                     byp_s = 0.0
                     while idx < len(episodes) and episodes[idx][1] < prev_unix:
                         idx += 1
-                    for s, e in episodes[idx:]:
+                    for s, e, *w in episodes[idx:]:
                         if s > unix:
                             break
-                        byp_s += max(0.0, min(e, unix) - max(s, prev_unix))
+                        byp_s += max(0.0, min(e, unix) - max(s, prev_unix)) * (w[0] if w else 1.0)
                     # Pours land before this window's mixing, so the water that
                     # moved during the window dilutes them like anything else.
                     while a_i < len(additions) and additions[a_i][0] <= unix:

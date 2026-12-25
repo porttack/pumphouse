@@ -161,6 +161,78 @@ def _get_camera_background(graph_w: int, graph_h: int) -> Image.Image | None:
     return None
 
 
+# ── Extra series for scale >= 2 ────────────────────────────────────────────
+_PPM_COLOR      = (225, 150, 255)   # violet — distinct from the tank line
+_INFLOW_COLOR   = (  0, 140, 160)   # teal — water confirmed
+_DRY_COLOR      = (220, 150, 150)   # pale red — pump pressurised, no water seen
+
+
+def _draw_inflow_bars(draw, rows, hours, left, right, base, height, s, font, net):
+    """Estimated gallons into the tank per hour. Pale red = what pressure time
+    alone would have claimed but neither audio nor the tank sensor backs up."""
+    from monitor.filter_flow import flow_gpm, flow_windows, removed_unix, weighted_windows
+    now = time.time()
+    start = now - hours * 3600
+    n = max(hours, 1)
+    got, raw = [0.0] * n, [0.0] * n
+
+    def add(buckets, a, b, gallons):
+        if b <= a:
+            return
+        for i in range(max(0, int((a - start) // 3600)), min(n, int((b - start) // 3600) + 1)):
+            lo = start + i * 3600
+            overlap = max(0.0, min(b, lo + 3600) - max(a, lo))
+            buckets[i] += gallons * overlap / (b - a)
+
+    removed = removed_unix()
+    for r in rows:   # dosatron era: the logged click/bypass gallons
+        try:
+            t = datetime.fromisoformat(r['timestamp']).timestamp()
+            if t >= start and (removed is None or t <= removed):
+                g = float(r['gallons_in'] or 0)
+                add(got, t - 900, t, g)
+                add(raw, t - 900, t, g)
+        except Exception:
+            continue
+    if removed is not None:
+        gpm = flow_gpm()
+        for a, b, w in weighted_windows(max(start, removed), now):
+            add(got, a, b, (b - a) / 60.0 * gpm * w)
+        for a, b in flow_windows(max(start, removed), now, False):
+            add(raw, a, b, (b - a) / 60.0 * gpm)
+
+    full = max(max(raw), 60.0)   # floor so a lone trickle isn't drawn full height
+    width = right - left
+    for i in range(n):
+        x0 = left + int(i * width / n)
+        x1 = max(x0, left + int((i + 1) * width / n) - 1)
+        for value, color in ((raw[i], _DRY_COLOR), (got[i], _INFLOW_COLOR)):
+            if value >= 1:
+                draw.rectangle([x0, base - max(1, int(value / full * height)), x1, base], fill=color)
+    draw.line([(left, base + 1), (right, base + 1)], fill=(190, 195, 210), width=1)
+    if net is not None:   # tank change over the graph window, not the sum of the bars
+        draw.text((s(2), base - height), f'{net:+.0f}', font=font,
+                  fill=_INFLOW_COLOR if net >= 0 else (170, 50, 50))
+
+
+def _draw_ppm_line(draw, hours, left, right, top, bottom, s, font):
+    """Modelled chlorine ppm over the graph window, scaled on a right-hand axis."""
+    from monitor.chlorine import read_ppm_history
+    now = time.time()
+    start = now - hours * 3600
+    pts = read_ppm_history(start, now)
+    if len(pts) < 2:
+        return
+    hi = int(max(p for _, p in pts) // 10 + 1) * 10
+    xy = [(left + 1 + int((t - start) / (now - start) * (right - left - 2)),
+           bottom - 1 - int(p / hi * (bottom - top - 2))) for t, p in pts]
+    draw.line(xy, fill=_PPM_COLOR, width=max(1, s(1)), joint='curve')
+    axis = (125, 60, 165)
+    for value, y in ((hi, top), (hi // 2, (top + bottom) // 2 - s(5)), (0, bottom - s(10))):
+        draw.text((right + s(3), y), f'{value}', font=font, fill=axis)
+    draw.text((right + s(3), top + s(10)), 'ppm', font=font, fill=axis)
+
+
 # ── Main render function ───────────────────────────────────────────────────
 
 def render_epaper_jpg(
@@ -334,10 +406,13 @@ def render_epaper_jpg(
         _probe.textbbox((0, 0), '0%',   font=font_small)[2],
     )
 
+    # Larger renders add a chlorine ppm line (right axis) and a water-in bar row.
+    # Not on the public view.
+    extras       = scale >= 2 and not public_mode
     graph_left   = y_label_w + s(6)
-    graph_right  = WIDTH     - s(4)
+    graph_right  = WIDTH     - s(24 if extras else 4)
     graph_top    = s(32)
-    graph_bottom = HEIGHT    - s(22)   # extra s(8) for flow sparkline row
+    graph_bottom = HEIGHT    - s(30 if extras else 22)   # room for sparkline row(s)
     graph_w      = graph_right  - graph_left
     graph_h      = graph_bottom - graph_top
 
@@ -445,7 +520,7 @@ def render_epaper_jpg(
     _FLOW_TEXT_COLOR = ( 10, 100, 110)  # teal — distinct from navy axis labels
     _SPARK_H         = s(6)             # max bar height
     _spark_y_base    = graph_bottom + s(1) + _SPARK_H  # bars grow upward from here
-    _label_y         = graph_bottom + s(9)             # text row below sparkline
+    _label_y         = graph_bottom + s(17 if extras else 9)   # text row below sparkline(s)
 
     try:
         _now_ts    = datetime.now().timestamp()
@@ -558,6 +633,16 @@ def render_epaper_jpg(
     except Exception:
         _flow_label = None
 
+    if extras:
+        try:
+            _draw_inflow_bars(draw, rows, hours, graph_left, graph_right,
+                              _spark_y_base + s(8), s(7), s, font_tiny,
+                              tank_gallons - graph_gallons[0]
+                              if tank_gallons is not None and graph_gallons else None)
+            draw.text((s(2), _spark_y_base - _SPARK_H - s(2)), 'psi', font=font_tiny, fill=AXIS_COLOR)
+        except Exception:
+            pass
+
     # ── X-axis labels ────────────────────────────────────────────────────
     hours_label = f'{hours // 24}d ago' if hours % 24 == 0 else f'{hours}h ago'
     hl_bbox = draw.textbbox((0, 0), hours_label, font=font_small)
@@ -642,8 +727,23 @@ def render_epaper_jpg(
                 color = _COLOR_UNOCCUPIED_BYPASS if byp else _COLOR_UNOCCUPIED
             draw.line([points[i], points[i + 1]], fill=color, width=2 * scale)
 
+    if extras:
+        try:
+            _draw_ppm_line(draw, hours, graph_left, graph_right, graph_top,
+                           graph_bottom, s, font_tiny)
+        except Exception:
+            pass
+
     # ── Text overlays: white, no backing ────────────────────────────────
     WHITE = (255, 255, 255)
+    # Smaller text over the photo at 2x+, where there's resolution to spare.
+    font_over, font_over_tiny = font_small, font_tiny
+    if scale >= 2:
+        try:
+            font_over      = ImageFont.truetype(_reg, s(8))
+            font_over_tiny = ImageFont.truetype(_reg, s(7))
+        except OSError:
+            pass
     pad   = s(2)
     py    = graph_top + pad
 
@@ -656,14 +756,14 @@ def render_epaper_jpg(
 
     if outdoor_temp_f is not None:
         text = f'Outside: {int(round(outdoor_temp_f))}\u00b0'
-        tb   = draw.textbbox((0, 0), text, font=font_small)
-        draw.text((graph_left + pad - tb[0], py - tb[1]), text, font=font_small, fill=WHITE)
+        tb   = draw.textbbox((0, 0), text, font=font_over)
+        draw.text((graph_left + pad - tb[0], py - tb[1]), text, font=font_over, fill=WHITE)
         py += (tb[3] - tb[1]) + s(3)
 
     weather_desc = current_weather_desc()
     if weather_desc:
-        wb = draw.textbbox((0, 0), weather_desc, font=font_small)
-        draw.text((graph_left + pad - wb[0], py - wb[1]), weather_desc, font=font_small, fill=WHITE)
+        wb = draw.textbbox((0, 0), weather_desc, font=font_over)
+        draw.text((graph_left + pad - wb[0], py - wb[1]), weather_desc, font=font_over, fill=WHITE)
         py += (wb[3] - wb[1]) + s(3)
 
     # ── Forecast icons: top-right of graph (full colour, no backing needed) ─
@@ -706,8 +806,8 @@ def render_epaper_jpg(
             _NUM_WORDS = ['Zero','One','Two','Three','Four','Five',
                           'Six','Seven','Eight','Nine','Ten']
             if _status:
-                draw.text((graph_left + pad, py), _status, font=font_tiny, fill=WHITE)
-                py += draw.textbbox((0, 0), _status, font=font_tiny)[3] + s(2)
+                draw.text((graph_left + pad, py), _status, font=font_over_tiny, fill=WHITE)
+                py += draw.textbbox((0, 0), _status, font=font_over_tiny)[3] + s(2)
             try:
                 from monitor.ring_camera import get_snapshot, read_vehicle_count_from_exif
                 from monitor.config import RING_TOKEN_FILE, RING_CAMERA_NAME
@@ -717,7 +817,7 @@ def render_epaper_jpg(
                     if _vc is not None:
                         _vc_word = _NUM_WORDS[_vc] if 0 <= _vc < len(_NUM_WORDS) else str(_vc)
                         _vc_text = f'{_vc_word} car{"s" if _vc != 1 else ""}'
-                        draw.text((graph_left + pad, py), _vc_text, font=font_tiny, fill=WHITE)
+                        draw.text((graph_left + pad, py), _vc_text, font=font_over_tiny, fill=WHITE)
             except Exception:
                 pass
         except Exception:
@@ -749,12 +849,12 @@ def render_epaper_jpg(
         else:
             occ_text = 'unoccupied'
 
-        ob  = draw.textbbox((0, 0), occ_text, font=font_small)
+        ob  = draw.textbbox((0, 0), occ_text, font=font_over)
         ow, oh = ob[2] - ob[0], ob[3] - ob[1]
         draw.text(
             (graph_left + (graph_w - ow) // 2 - ob[0],
              graph_bottom - oh - s(4) - ob[1]),
-            occ_text, font=font_small, fill=WHITE,
+            occ_text, font=font_over, fill=WHITE,
         )
 
     # ── Estimated dosing (chlorine) tank depth — small corner readout, bottom-right
@@ -768,12 +868,12 @@ def render_epaper_jpg(
     _dos_y_top = graph_bottom - s(3)
     if _dos_depth is not None:
         _dos_text = f'{_dos_depth:.1f}'
-        _db = draw.textbbox((0, 0), _dos_text, font=font_tiny)
+        _db = draw.textbbox((0, 0), _dos_text, font=font_over_tiny)
         _dw, _dh = _db[2] - _db[0], _db[3] - _db[1]
         _dos_y_top = graph_bottom - _dh - s(3) - _db[1]
         draw.text(
             (graph_right - _dw - s(3) - _db[0], _dos_y_top),
-            _dos_text, font=font_tiny, fill=WHITE,
+            _dos_text, font=font_over_tiny, fill=WHITE,
         )
 
     # ── Estimated chlorine ppm — same corner, directly above the dosing tank
@@ -783,20 +883,21 @@ def render_epaper_jpg(
         from monitor.chlorine import read_chlorine_ppm_state, blend_ppm
         from monitor.dosatron import sum_flow_seconds
         from monitor.filter_flow import flow_gpm
+        from monitor.config import CHLORINE_BYPASS_DEMAND_MULTIPLIER
         _ppm, _ppm_ts = read_chlorine_ppm_state()
         if water_mode(get_all_relay_status().get('bypass') == 'ON') != 'dosatron' and tank_gallons:
             _flow_s = sum_flow_seconds(_ppm_ts, time.time())
             _gal    = _flow_s / 60.0 * flow_gpm()
-            _ppm    = blend_ppm(_ppm, _gal, tank_gallons, 0.0)
+            _ppm    = blend_ppm(_ppm, _gal * CHLORINE_BYPASS_DEMAND_MULTIPLIER, tank_gallons, 0.0)
     except Exception:
         _ppm = None
     if _ppm is not None:
         _ppm_text = f'{_ppm:.1f}ppm'
-        _pb = draw.textbbox((0, 0), _ppm_text, font=font_tiny)
+        _pb = draw.textbbox((0, 0), _ppm_text, font=font_over_tiny)
         _pw, _ph = _pb[2] - _pb[0], _pb[3] - _pb[1]
         draw.text(
             (graph_right - _pw - s(3) - _pb[0], _dos_y_top - _ph - s(2) - _pb[1]),
-            _ppm_text, font=font_tiny, fill=WHITE,
+            _ppm_text, font=font_over_tiny, fill=_PPM_COLOR if extras else WHITE,
         )
 
     # ── "Save Water" overlay (white text; shown to owner, non-tenant, and public) ────

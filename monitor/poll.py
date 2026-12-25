@@ -1849,8 +1849,11 @@ class SimplifiedMonitor:
                     _since_gal = round(_since_clicks * _DOSATRON_GPK, 2)
                     if removed_unix() is not None:
                         # Filter-only: no clicks, so advance on pressure flow time.
+                        # Raw pressure time, not confirmed-only: this drives the
+                        # overflow shutoff, so it must not miss real water.
                         _since_gal = round(_sum_bypass_flow_seconds(
-                            self._dos_est_base_time, current_time) / 60.0 * flow_gpm(), 2)
+                            self._dos_est_base_time, current_time,
+                            confirmed=False) / 60.0 * flow_gpm(), 2)
 
                 if self._dos_est_gallons is not None:
                     _write_dos_estimate(self._dos_est_gallons + _since_gal,

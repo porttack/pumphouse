@@ -35,7 +35,7 @@ from monitor.gpio_helpers import read_float_sensor, FLOAT_STATE_CALLING
 from monitor.relay import get_all_relay_status
 from monitor.chlorine import read_chlorine_ppm_state, blend_ppm, dose_summary
 from monitor.bypass_calibration import get_calibration_status
-from monitor.filter_flow import flow_gpm, flow_windows, removed_unix, is_flowing as _pressure_flowing
+from monitor.filter_flow import flow_gpm, weighted_windows, removed_unix, is_flowing as _pressure_flowing
 
 water2_bp = Blueprint('water2', __name__)
 
@@ -243,8 +243,8 @@ def _bypass_flow_records(start_unix: float, end_unix: float,
     _r = removed_unix()
     if _r is not None and end_unix > _r:   # filter-only: pressure windows
         older = _bypass_flow_records(start_unix, _r) if start_unix < _r else []
-        return older + [{'start': a, 'end': b, 'duration_s': b - a}
-                        for a, b in flow_windows(max(start_unix, _r), end_unix)]
+        return older + [{'start': a, 'end': b, 'duration_s': b - a, 'weight': w}
+                        for a, b, w in weighted_windows(max(start_unix, _r), end_unix)]
     from monitor.dosatron import FLOW_CYCLES_JSONL as _FCJ
     out = []
     try:
@@ -466,7 +466,8 @@ def api_flow_status():
     if flow_mode and tank_gal:
         live_records = _bypass_flow_records(baseline_ts, now)
         flowing_secs_since_baseline = sum(
-            min(r['end'], now) - max(r['start'], baseline_ts) for r in live_records
+            (min(r['end'], now) - max(r['start'], baseline_ts)) * r.get('weight', 1.0)
+            for r in live_records
         )
         gallons_delivered = flowing_secs_since_baseline / 60.0 * bypass_gpm
         result['bypass_gallons_delivered'] = round(gallons_delivered, 1)
@@ -514,7 +515,9 @@ def api_flow_status():
         bypass_records_win = _bypass_flow_records(win_start, win_end)
         bypass_active_s = sum(min(r['end'], win_end) - max(r['start'], win_start)
                               for r in bypass_records_win)
-        bypass_gallons = round(bypass_active_s / 60.0 * bypass_gpm, 1)
+        bypass_gallons = round(sum(
+            (min(r['end'], win_end) - max(r['start'], win_start)) * r.get('weight', 1.0)
+            for r in bypass_records_win) / 60.0 * bypass_gpm, 1)
         result['duty_window_bypass_gallons'] = bypass_gallons
         result['duty_window_bypass_seconds'] = round(bypass_active_s)
         result['duty_window_bypass_cycles']  = len(bypass_records_win)
@@ -616,7 +619,7 @@ def api_flow_status():
         if records:
             last = records[-1]
             result['last_click_age_s']  = round(now - last['end'])
-            result['last_flow_gallons'] = round(last['duration_s'] / 60.0 * bypass_gpm, 1)
+            result['last_flow_gallons'] = round(last['duration_s'] * last.get('weight', 1.0) / 60.0 * bypass_gpm, 1)
 
         # ── Flow-cycle cadence over the last 6 h (well recovery limits bypass
         # delivery the same way it limits dosatron delivery — same well) ──────
@@ -651,9 +654,12 @@ def api_flow_status():
 @requires_full_access
 def api_fills():
     """Fills (contiguous inflow episodes) over the last `hours` (default 24)."""
-    from monitor.fills import recent_fills
-    hours = min(max(request.args.get('hours', 24, type=float), 1), 168)
-    resp = jsonify({'hours': hours, 'fills': recent_fills(hours)})
+    from monitor.fills import recent_fills, daily_fills
+    hours = min(max(request.args.get('hours', 24, type=float), 1), 720)
+    if hours > 168:   # longer ranges are one row per day
+        resp = jsonify({'hours': hours, 'daily': True, 'fills': daily_fills(30)})
+    else:
+        resp = jsonify({'hours': hours, 'fills': recent_fills(hours)})
     resp.headers['Cache-Control'] = 'no-store'
     return resp
 
@@ -1093,15 +1099,20 @@ def water2_status():
     <div class="flow-ts" id="flow-updated"></div>
   </div>
   <div class="fills-card" id="fills-card">
-    <h3>Fills, last 24h</h3>
+    <h3>Fills, last <span id="fills-span">3 days</span>
+      <span style="float:right;font-weight:400">
+        <a href="#" class="fills-range" data-h="72" style="color:#7aa4d8;margin-right:10px">3 days</a>
+        <a href="#" class="fills-range" data-h="168" style="color:#7aa4d8;margin-right:10px">1 week</a>
+        <a href="#" class="fills-range" data-h="720" style="color:#7aa4d8">1 month</a>
+      </span></h3>
     <table>
       <thead><tr>
-        <th>Start</th><th>Type</th><th>Gal in</th><th>Duration</th><th>GPM</th><th>Clicks / audio</th>
-        <th>Tank gal</th><th>House gal</th><th>ppm</th><th>Purge</th><th>Cars</th>
+        <th id="fills-when">Start</th><th>Gal out</th><th>Gal in</th><th>Type</th><th>Duration</th><th>GPM</th><th>Audio</th><th>Hz</th>
+        <th>Tank gal</th><th>ppm</th><th>Purge</th><th>Cars</th>
       </tr></thead>
-      <tbody id="fills-body"><tr><td colspan="11">Loading&hellip;</td></tr></tbody>
+      <tbody id="fills-body"><tr><td colspan="12">Loading&hellip;</td></tr></tbody>
     </table>
-    <div class="flow-ts">GPM = gallons &divide; duration, so it's rough (bypass GPM is the assumed/calibrated rate; dosatron includes idle time in the pressure window). Gallons are estimates (clicks &times; gal/click; bypass flow time &times; GPM; filter-only: pressure-HIGH time while filling &times; assumed GPM). Tank: sensor readings before and after the fill, ~ = estimate. House gal = gal in minus tank gain (needs real tank readings before and after; &plusmn;~6 gal sensor steps). ppm is the rough model.</div>
+    <div class="flow-ts">GPM = gallons &divide; duration, so it's rough (bypass GPM is the assumed/calibrated rate; dosatron includes idle time in the pressure window). Gallons are estimates (clicks &times; gal/click; bypass flow time &times; GPM; filter-only: pressure-HIGH time while filling &times; assumed GPM). Tank: sensor readings before and after the fill, ~ = estimate. Gal out = gal in minus tank gain (needs real tank readings before and after; &plusmn;~6 gal sensor steps). ppm is the rough model.</div>
   </div>
   {controls_html}
   {maint_html}
@@ -1551,13 +1562,46 @@ def water2_status():
         }});
     }});
 
+    const fillsRanges = {{72: '3 days', 168: '1 week', 720: '1 month'}};
+    // ?fills=3d|1w|1m picks the table range (bookmarkable); else the last choice.
+    const fillsParams = {{'3d': 72, '1w': 168, '1m': 720}};
+    let fillsHours = fillsParams[new URLSearchParams(location.search).get('fills')]
+      || +localStorage.getItem('fillsHours');
+    if (!fillsRanges[fillsHours]) fillsHours = 72;
+    function showFillsRange() {{
+      const key = Object.keys(fillsParams).find(k => fillsParams[k] === fillsHours);
+      const url = new URL(location.href);
+      url.searchParams.set('fills', key);
+      history.replaceState(null, '', url);
+      // Carry it through the graph's range links so they don't drop it.
+      document.querySelectorAll('a[href^="/water?"]').forEach(a => {{
+        const u = new URL(a.getAttribute('href'), location.origin);
+        u.searchParams.set('fills', key);
+        a.setAttribute('href', u.pathname + u.search);
+      }});
+      document.getElementById('fills-span').textContent = fillsRanges[fillsHours];
+      document.getElementById('fills-when').textContent = fillsHours === 720 ? 'Date' : 'Start';
+      document.querySelectorAll('.fills-range').forEach(a => {{
+        a.style.textDecoration = +a.dataset.h === fillsHours ? 'underline' : 'none';
+      }});
+    }}
+    document.querySelectorAll('.fills-range').forEach(a => a.addEventListener('click', ev => {{
+      ev.preventDefault();
+      fillsHours = +a.dataset.h;
+      localStorage.setItem('fillsHours', fillsHours);
+      showFillsRange();
+      updateFills();
+    }}));
+    showFillsRange();
+
     function updateFills() {{
-      fetch('/api/fills?hours=24')
+      fetch('/api/fills?hours=' + fillsHours)
         .then(r => r.json())
         .then(d => {{
+          if (d.hours !== fillsHours) return;   // a slower reply for another range
           const body = document.getElementById('fills-body');
           if (!d.fills.length) {{
-            body.innerHTML = '<tr><td colspan="11">No fills in the last 24h</td></tr>';
+            body.innerHTML = '<tr><td colspan="12">No fills in this period</td></tr>';
             return;
           }}
           const dash = '\u2014', arrow = ' \u2192 ';
@@ -1569,10 +1613,16 @@ def water2_status():
             return h ? h + ':' + p(m) + ':' + p(sec) : m + ':' + p(sec);
           }};
           const v = x => (x === null || x === undefined) ? dash : x;
+          // Days with more than one type get short names: byp+filt, byp+dos.
+          const short = {{bypass: 'byp', dosatron: 'dos', filter: 'filt'}};
+          const typeLabel = f => {{
+            const parts = (f.kind_label || f.kind).split('+');
+            return parts.length > 1 ? parts.map(k => short[k] || k).join('+') : parts[0];
+          }};
           // Click count links to the pump-cycle recording; bypass-only fills (no clicks)
           // get a play glyph instead. Extra recordings in a merged fill follow as +2, +3...
           const listen = f => {{
-            const audioOnly = f.kind === 'bypass' || f.kind === 'filter';
+            const audioOnly = d.daily || f.kind === 'bypass' || f.kind === 'filter';
             const label = audioOnly ? '\u25B6' : f.clicks;
             if (!f.audio.length) return audioOnly ? dash : label;
             return f.audio.map((u, j) =>
@@ -1582,24 +1632,31 @@ def water2_status():
           const trend = (a, b) => (a === null || b === null || a === b) ? '' : (b > a ? ' class="up"' : ' class="down"');
           body.innerHTML = d.fills.map((f, i) => {{
             const t = new Date(f.start_ts);
-            const when = t.toLocaleDateString('en-US', {{weekday: 'short'}}) + ', '
-              + (t.getMonth() + 1) + '/' + t.getDate() + ' '
-              + t.toLocaleTimeString('en-US', {{hour: 'numeric', minute: '2-digit'}});
+            let when;
+            if (d.daily) {{
+              const [, mo, dd] = f.date.split('-');
+              when = +mo + '/' + +dd + (f.occupied ? '/occ' : '') + (f.backflush ? '/b' : '');
+            }} else {{
+              when = t.toLocaleDateString('en-US', {{weekday: 'short'}}) + ', '
+                + (t.getMonth() + 1) + '/' + t.getDate() + ' '
+                + t.toLocaleTimeString('en-US', {{hour: 'numeric', minute: '2-digit'}});
+            }}
             const afterVal = f.tank_after !== null ? f.tank_after : f.tank_guess;
             const tankBefore = f.tank_before !== null ? f.tank_before : dash;
             const after = f.tank_after !== null ? f.tank_after
               : (f.tank_guess !== null ? '~' + f.tank_guess : dash);
-            const gal = f.kind === 'mixed'
+            const gal = f.kind === 'mixed' && !d.daily
               ? f.gallons_in + ' (' + f.dosatron_gallons + ' + ' + f.bypass_gallons + ')'
               : f.gallons_in;
             return '<tr><td>' + when + '</td>'
-              + '<td class="k-' + f.kind + '">' + f.kind + '</td>'
-              + '<td>' + gal + '</td>'
+              + '<td>' + (f.house_gallons === null || f.house_gallons === undefined ? dash : '~' + f.house_gallons) + '</td>'
+              + '<td' + trend(f.house_gallons === undefined ? null : f.house_gallons, f.gallons_in) + '>' + gal + '</td>'
+              + '<td class="k-' + f.kind + '">' + typeLabel(f) + '</td>'
               + '<td>' + mmss(f.flow_seconds) + '</td>'
               + '<td>' + (f.gpm === null ? dash : f.gpm.toFixed(1)) + '</td>'
               + '<td>' + listen(f) + '</td>'
+              + '<td>' + v(f.peak_hz) + '</td>'
               + '<td' + trend(f.tank_before, afterVal) + '>' + tankBefore + arrow + after + '</td>'
-              + '<td>' + (f.house_gallons === null || f.house_gallons === undefined ? dash : '~' + f.house_gallons) + '</td>'
               + '<td' + trend(f.ppm_before, f.ppm_after) + '>' + v(f.ppm_before) + arrow + v(f.ppm_after) + '</td>'
               + '<td>' + (f.purge ? 'yes' : '') + '</td>'
               + '<td>' + v(f.cars) + '</td></tr>';

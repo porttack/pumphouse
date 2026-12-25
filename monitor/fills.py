@@ -19,6 +19,8 @@ CLICK_BURST_GAP_S = 120     # clicks closer than this belong to one burst
 CLICK_WINDOW_MARGIN_S = 5   # clicks this close outside a fill window still count
 PURGE_MARGIN_S = 60        # a PURGE event this close to a fill counts as in it
 SNAP_MAX_AGE_S = 1800       # snapshot must be this near a fill to supply cars/tank
+BACKFLUSH_MIN_GAL = 100     # water leaving the tank in ~30 min overnight
+BACKFLUSH_END_HOUR = 5      # carbon filter backflushes run between midnight and this
 
 
 def _snapshot_rows(start_unix: float, end_unix: float) -> 'list[dict]':
@@ -85,7 +87,8 @@ def _episodes(clicks: 'list[float]', bypass: 'list[dict]', windows) -> 'list[dic
                 e['start'] = min(e['start'], min(w[0] for w in wins))
                 e['end'] = max(e['end'], max(w[1] for w in wins))
     for r in bypass:
-        eps.append({'start': r['start'], 'end': r['end'], 'kind': 'bypass', 'clicks': 0})
+        eps.append({'start': r['start'], 'end': r['end'], 'kind': 'bypass', 'clicks': 0,
+                    'gal_s': (r['end'] - r['start']) * r.get('weight', 1.0)})
     eps.sort(key=lambda e: e['start'])
     return eps
 
@@ -107,12 +110,12 @@ def _audio_index(start_unix: float) -> 'tuple[list, list]':
                     name = rec.get('audio_file')
                     t = datetime.fromisoformat(rec[key]).timestamp()
                     if name and t >= start_unix - 60 and _resolve_audio(directory, name)[0]:
-                        out.append((t, name))
+                        out.append((t, name, rec.get('peak_hz'), rec.get('duration_s') or 0))
                 except Exception:
                     pass
         except Exception:
             pass
-        return sorted(out)
+        return sorted(out, key=lambda x: x[0])
 
     return (load(CYCLES_JSONL, 'high_ts', CYCLES_DIR),
             load(FLOW_CYCLES_JSONL, 'start_ts', FLOW_CYCLES_DIR))
@@ -139,7 +142,7 @@ def recent_fills(hours: float = 24.0) -> 'list[dict]':
     """Fills in the last `hours`, newest first."""
     from monitor.web_water2 import _click_times, _bypass_flow_records
     from monitor.dosatron import GALLONS_PER_CLICK
-    from monitor.filter_flow import flow_gpm
+    from monitor.filter_flow import flow_gpm, flow_windows, removed_unix
     from monitor.chlorine import read_ppm_history
 
     now = time.time()
@@ -147,7 +150,16 @@ def recent_fills(hours: float = 24.0) -> 'list[dict]':
     gpm = flow_gpm()
 
     from monitor.dosatron import _fill_pressure_windows
-    eps = _episodes(_click_times(start, now), _bypass_flow_records(start, now),
+    records = _bypass_flow_records(start, now)
+    # Also list pressure cycles that don't count as water (0 gal), so every
+    # filter-mode cycle has a row and a recording to listen to.
+    removed = removed_unix()
+    if removed is not None:
+        counted = [(r['start'], r['end']) for r in records]
+        records += [{'start': a, 'end': b, 'duration_s': b - a, 'weight': 0.0}
+                    for a, b in flow_windows(max(start, removed), now, False)
+                    if not any(a < ce and b > cs for cs, ce in counted)]
+    eps = _episodes(_click_times(start, now), records,
                     _fill_pressure_windows(start - 3600, now))
     # Dosatron clicks outside any fill window are idle noise (pump not filling), not a fill.
     eps = [e for e in eps if e['kind'] != 'dosatron' or e.get('wins')]
@@ -172,20 +184,30 @@ def recent_fills(hours: float = 24.0) -> 'list[dict]':
 
     out = []
     for f in fills:
-        audio = []
+        audio, peaks = [], []   # peaks: (recording seconds, Hz)
         for e in f['eps']:
             if e['kind'] == 'dosatron':
                 for ws, _we in e.get('wins', []):
-                    audio += [('/api/dosatron/cycles/' + n) for t, n in cycle_audio if abs(t - ws) <= 5]
+                    hits = [c for c in cycle_audio if abs(c[0] - ws) <= 5]
+                    audio += ['/api/dosatron/cycles/' + c[1] for c in hits]
+                    peaks += [(c[3], c[2]) for c in hits if c[2]]
             else:
-                audio += [('/api/dosatron/flow_cycles/' + n) for t, n in flow_audio if e['start'] - 60 <= t <= e['end']]
+                # Pressure-cycle recording if there is one, else the detector's.
+                url = '/api/dosatron/cycles/'
+                hits = [c for c in cycle_audio if e['start'] - 15 <= c[0] <= e['end']]
+                if not hits:
+                    url = '/api/dosatron/flow_cycles/'
+                    hits = [c for c in flow_audio if e['start'] - 60 <= c[0] <= e['end']]
+                audio += [url + c[1] for c in hits]
+                peaks += [(c[3], c[2]) for c in hits if c[2]]
         audio = list(dict.fromkeys(audio))
         clicks = sum(e['clicks'] for e in f['eps'])
         dos_wins = {w for e in f['eps'] if e['kind'] == 'dosatron' for w in e.get('wins', [])}
         dos_s = sum(e - s for s, e in dos_wins)
         byp_s = sum(e['end'] - e['start'] for e in f['eps'] if e['kind'] == 'bypass')
         dos_gal = clicks * GALLONS_PER_CLICK
-        byp_gal = byp_s / 60.0 * gpm
+        byp_gal = sum(e.get('gal_s', e['end'] - e['start']) for e in f['eps']
+                      if e['kind'] == 'bypass') / 60.0 * gpm
         kinds = {e['kind'] for e in f['eps']}
         kind = 'mixed' if len(kinds) > 1 else kinds.pop()
 
@@ -249,6 +271,126 @@ def recent_fills(hours: float = 24.0) -> 'list[dict]':
             'purge': any(f['start'] - PURGE_MARGIN_S <= p <= f['end'] + PURGE_MARGIN_S for p in purges),
             'cars': cars,
             'audio': audio,
+            'peak_hz': max(peaks)[1] if peaks else None,   # from the longest recording
         })
     out.reverse()
     return out
+
+
+def daily_fills(days: int = 30) -> 'list[dict]':
+    """One row per calendar day, newest first, in the same shape as recent_fills.
+
+    Gallons come from the snapshot log while the dosatron was installed, and from
+    the counted pressure windows since (same rules as the per-fill rows)."""
+    from datetime import timedelta
+    from monitor.filter_flow import flow_gpm, flow_windows, weighted_windows, removed_unix
+    from monitor.dosatron import _fill_pressure_windows
+    from monitor.chlorine import read_ppm_history
+    from monitor.config import EVENTS_FILE
+
+    now = time.time()
+    first = (datetime.now() - timedelta(days=days - 1)).date()
+    start = datetime.combine(first, datetime.min.time()).timestamp()
+    removed = removed_unix()
+    split = now if removed is None else max(start, min(removed, now))
+
+    out = {}
+    def day(t):
+        d = datetime.fromtimestamp(t).date()
+        return out.setdefault(d, {
+            'date': d.isoformat(), 'occupied': False, 'kinds': set(), 'gal': 0.0,
+            'dos': 0.0, 'secs': 0.0, 'tanks': [], 'cars': None, 'purge': False,
+            'ppm': [], 'audio': [], 'night': [], 'backflush': False})
+
+    def per_day(a, b):
+        """Split [a, b] at midnights: (piece start, fraction of the whole)."""
+        lo = a
+        while lo < b:
+            nxt = datetime.combine(datetime.fromtimestamp(lo).date() + timedelta(days=1),
+                                   datetime.min.time()).timestamp()
+            hi = min(b, nxt)
+            yield lo, (hi - lo) / (b - a)
+            lo = hi
+
+    for r in _snapshot_rows(start, now):
+        d = day(r['_ts'])
+        num = lambda k: float(r.get(k) or 0)
+        d['occupied'] |= (r.get('occupied') or '').upper() == 'YES'
+        if r.get('tank_gallons'):
+            d['tanks'].append(num('tank_gallons'))
+            if datetime.fromtimestamp(r['_ts']).hour < BACKFLUSH_END_HOUR:
+                # Water out over the last two snapshots = tank drop + inflow.
+                night = d['night']
+                night.append((r['_ts'], num('tank_gallons'), num('gallons_in')))
+                if (len(night) >= 3 and r['_ts'] - night[-3][0] <= 2000
+                        and night[-3][1] - night[-1][1] + night[-2][2] + night[-1][2]
+                        >= BACKFLUSH_MIN_GAL):
+                    d['backflush'] = True
+        if (r.get('vehicle_count') or '').strip():
+            d['cars'] = max(d['cars'] or 0, int(num('vehicle_count')))
+        if r['_ts'] <= split:
+            d['gal'] += num('gallons_in')
+            d['dos'] += num('dosatron_gallons')
+            if num('dosatron_gallons') > 0:
+                d['kinds'].add('dosatron')
+            if num('bypass_gallons') > 0:
+                d['kinds'].add('bypass')
+        elif (r.get('relay_bypass') or '').upper() == 'ON':
+            d['kinds'].add('bypass')
+        else:
+            d['kinds'].add('filter')
+
+    for a, b in _fill_pressure_windows(start, split) if split > start else []:
+        for t, frac in per_day(a, b):
+            day(t)['secs'] += (b - a) * frac
+    if removed is not None:
+        for a, b in flow_windows(split, now, False):
+            for t, frac in per_day(a, b):
+                day(t)['secs'] += (b - a) * frac
+        gpm = flow_gpm()
+        for a, b, w in weighted_windows(split, now):
+            for t, frac in per_day(a, b):
+                day(t)['gal'] += (b - a) * frac / 60.0 * gpm * w
+
+    for t, ppm in read_ppm_history(start, now):
+        day(t)['ppm'].append(ppm)
+    with open(EVENTS_FILE) as f:
+        for line in f:
+            if ',PURGE,' in line:
+                try:
+                    t = datetime.fromisoformat(line.split(',', 1)[0]).timestamp()
+                except ValueError:
+                    continue
+                if t >= start:
+                    day(t)['purge'] = True
+
+    for url, recs in zip(('/api/dosatron/cycles/', '/api/dosatron/flow_cycles/'), _audio_index(start)):
+        for t, name, peak, secs in recs:
+            if t >= start:
+                day(t)['audio'].append((secs, url + name, peak))
+
+    rows = []
+    for d in sorted(out, reverse=True):
+        x = out[d]
+        tanks, ppm = x['tanks'], x['ppm']
+        best = max(x['audio'], default=None, key=lambda a: a[0])   # longest recording
+        kinds = x['kinds'] or {'filter' if removed and d >= datetime.fromtimestamp(removed).date() else 'dosatron'}
+        rows.append({
+            'date': x['date'], 'occupied': x['occupied'], 'backflush': x['backflush'],
+            'kind': 'mixed' if len(kinds) > 1 else next(iter(kinds)),
+            'kind_label': '+'.join(sorted(kinds)),
+            'gallons_in': round(x['gal'], 1),
+            'flow_seconds': round(x['secs']),
+            'gpm': round(x['gal'] / (x['secs'] / 60.0), 2) if x['secs'] >= 60 else None,
+            'clicks': 0,
+            'audio': [best[1]] if best else [],
+            'peak_hz': best[2] if best else None,
+            'tank_before': round(tanks[0]) if tanks else None,
+            'tank_after': round(tanks[-1]) if tanks else None,
+            'tank_guess': None,
+            'house_gallons': round(max(0.0, x['gal'] - (tanks[-1] - tanks[0])), 1) if tanks else None,
+            'ppm_before': round(ppm[0], 1) if ppm else None,
+            'ppm_after': round(ppm[-1], 1) if ppm else None,
+            'purge': x['purge'], 'cars': x['cars'],
+        })
+    return rows

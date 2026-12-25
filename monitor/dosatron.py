@@ -78,6 +78,7 @@ CLIP_RETAIN_DAYS  = 14
 # being deleted when it ages out of CYCLES_DIR, so detector behavior can be compared
 # across months (added 2026-11-28; raw audio used to vanish after 14 days).
 CYCLES_KEEP_SUBDIR = "cycles_keep"
+FLOW_KEEP_SUBDIR   = "flow_keep"     # longest water recording of each week
 OPUS_BITRATE      = "24k"
 CONVERT_MIN_AGE   = 300        # don't convert WAVs younger than 5 min
 
@@ -95,6 +96,12 @@ FLOW_FFT_SECS          = 1.0    # accumulate this many seconds before scoring
 FLOW_START_SECS        = 5.0    # score must stay above threshold this long to start
 FLOW_STOP_SECS         = 10.0   # score must stay below threshold this long to stop
 FLOW_MIN_SECS          = 15.0   # discard recordings shorter than this
+# A finished recording must also pass both of these to count as water. Rain
+# hovers around the ratio threshold and is nearly all rumble below 100 Hz;
+# tank-confirmed fills (2026-12-22/23) were >=90% over and <=94% low.
+FLOW_MIN_OVER_SHARE    = 0.8    # share of seconds at/above the ratio threshold
+FLOW_LOW_HZ            = 100
+FLOW_MAX_LOW_SHARE     = 0.97   # median share of each second's power below FLOW_LOW_HZ
 RELAY_POLL_SECS        = 5      # how often to check relay_state.json
 
 # Keep the old RMS threshold as a minimum-activity gate (prevents FFT noise
@@ -107,10 +114,12 @@ CLIPS_DIR         = os.path.join(DATA_DIR, "clips")
 CYCLES_DIR        = os.path.join(DATA_DIR, "cycles")
 FLOW_CYCLES_DIR   = os.path.join(DATA_DIR, "flow_cycles")
 CYCLES_KEEP_DIR   = os.path.join(DATA_DIR, CYCLES_KEEP_SUBDIR)
+FLOW_KEEP_DIR     = os.path.join(DATA_DIR, FLOW_KEEP_SUBDIR)
 CLICK_PEAKS_FILE  = os.path.join(DATA_DIR, "click_peaks.csv")
 JSONL_FILE        = os.path.join(DATA_DIR, "detections.jsonl")
 CYCLES_JSONL      = os.path.join(DATA_DIR, "cycles.jsonl")
 FLOW_CYCLES_JSONL = os.path.join(DATA_DIR, "flow_cycles.jsonl")
+FLOW_REJECTED_JSONL = os.path.join(DATA_DIR, "flow_rejected.jsonl")  # heard, not water
 CYCLE_LABELS      = os.path.join(DATA_DIR, "cycle_labels.json")
 FLOW_CYCLE_LABELS = os.path.join(DATA_DIR, "flow_cycle_labels.json")
 CONFIG_FILE       = os.path.join(DATA_DIR, "config.json")
@@ -118,6 +127,8 @@ SIGNAL_FILE       = os.path.join(DATA_DIR, "pressure_signal.json")
 FLOW_STATE_FILE   = os.path.join(DATA_DIR, "flow_state.json")
 PID_FILE          = os.path.join(DATA_DIR, "listener.pid")
 BYPASS_VALVE_PIN  = 26   # BCM pin — active-low relay (0 = ON); mirrors relay.py
+SUPPLY_VALVE_PIN  = 19
+FLOAT_PIN         = 21
 
 # Optional imports from the wider monitor package — used for event logging and
 # notifications.  Wrapped in a try/except so the listener still runs if the
@@ -220,7 +231,7 @@ def count_clicks(start_unix: float, end_unix: float) -> int:
         return 0
 
 
-def sum_flow_seconds(start_unix: float, end_unix: float) -> float:
+def sum_flow_seconds(start_unix: float, end_unix: float, confirmed: bool = True) -> float:
     """Sum actual FFT-detected bypass flow duration (seconds) overlapping
     [start_unix, end_unix], clipped to that window.
 
@@ -230,10 +241,15 @@ def sum_flow_seconds(start_unix: float, end_unix: float) -> float:
     Each entry in flow_cycles.jsonl is one continuous flow episode. Returns
     0.0 on any error/missing file so callers can treat 0 as "no flow".
     """
-    from monitor.filter_flow import removed_unix, flow_windows
+    from monitor.filter_flow import removed_unix, flow_windows, weighted_windows
     _r = removed_unix()
     if _r is not None and end_unix > _r:   # filter-only: pressure, not audio
-        after = sum(e - s for s, e in flow_windows(max(start_unix, _r), end_unix))
+        # Confirmed seconds are full-rate equivalents (short cycles scaled down),
+        # so callers can keep multiplying by flow_gpm().
+        if confirmed:
+            after = sum((e - s) * w for s, e, w in weighted_windows(max(start_unix, _r), end_unix))
+        else:
+            after = sum(e - s for s, e in flow_windows(max(start_unix, _r), end_unix, False))
         return after + (sum_flow_seconds(start_unix, _r) if start_unix < _r else 0.0)
     total = 0.0
     try:
@@ -560,7 +576,8 @@ def _save_clip(chunks: list, ts: datetime) -> str:
 
 def _write_cycle_record(high_ts: datetime, low_ts: datetime | None,
                         duration_s: float, click_count: int,
-                        audio_file: str, truncated: bool = False):
+                        audio_file: str, truncated: bool = False,
+                        extra: 'dict | None' = None):
     record = {
         "high_ts":     high_ts.isoformat(),
         "low_ts":      low_ts.isoformat() if low_ts else None,
@@ -568,21 +585,24 @@ def _write_cycle_record(high_ts: datetime, low_ts: datetime | None,
         "click_count": click_count,
         "audio_file":  audio_file,
         "truncated":   truncated,
+        **(extra or {}),
     }
     with open(CYCLES_JSONL, "a") as f:
         f.write(json.dumps(record) + "\n")
 
 
 def _write_flow_record(start_ts: datetime, end_ts: datetime,
-                       duration_s: float, audio_file: str, truncated: bool = False):
+                       duration_s: float, audio_file: str, truncated: bool = False,
+                       path: 'str | None' = None, extra: 'dict | None' = None):
     record = {
         "start_ts":   start_ts.isoformat(),
         "end_ts":     end_ts.isoformat(),
         "duration_s": round(duration_s, 1),
         "audio_file": audio_file,
         "truncated":  truncated,
+        **(extra or {}),
     }
-    with open(FLOW_CYCLES_JSONL, "a") as f:
+    with open(path or FLOW_CYCLES_JSONL, "a") as f:
         f.write(json.dumps(record) + "\n")
 
 
@@ -710,6 +730,19 @@ def _is_bypass_on() -> bool:
         return False
 
 
+def _fill_valve_open() -> bool:
+    """Supply override ON (active-low relay) or float CALLING (input LOW)."""
+    for pin in (SUPPLY_VALVE_PIN, FLOAT_PIN):
+        try:
+            r = subprocess.run(["gpio", "-g", "read", str(pin)],
+                               capture_output=True, text=True, timeout=1)
+            if r.returncode == 0 and r.stdout.strip() == "0":
+                return True
+        except Exception:
+            pass
+    return False
+
+
 def _read_flow_config(default_min_rms: int, default_ratio: float) -> tuple[int, float]:
     """Return (min_rms_gate, ratio_threshold) from config.json."""
     try:
@@ -766,7 +799,7 @@ def _start_cleanup(log):
     threading.Thread(target=_run, name="cleanup", daemon=True).start()
 
 
-def _archive_weekly_cycle(path, log):
+def _archive_weekly_cycle(path, log, keep_dir):
     """Before an expiring cycle recording is deleted, keep it if it is the largest
     one seen so far for its ISO week. Replaces a smaller keeper for the same week.
     Skips in-progress/unconverted temp files. Never raises."""
@@ -775,26 +808,36 @@ def _archive_weekly_cycle(path, log):
         if fn.endswith(".tmp") or not (fn.endswith(".ogg") or fn.endswith(".wav")):
             return
         week = datetime.fromtimestamp(os.path.getmtime(path)).strftime("%G-W%V")
-        os.makedirs(CYCLES_KEEP_DIR, exist_ok=True)
+        os.makedirs(keep_dir, exist_ok=True)
         size = os.path.getsize(path)
         # Compare like with like: a WAV is ~15x an OGG of the same length, so only
         # OGGs compete on size; an unconverted WAV is kept only if the week is empty.
-        existing = [f for f in os.listdir(CYCLES_KEEP_DIR) if f.startswith(week + "_")]
+        existing = [f for f in os.listdir(keep_dir) if f.startswith(week + "_")]
         if existing:
             if not fn.endswith(".ogg"):
                 return
-            old = os.path.join(CYCLES_KEEP_DIR, existing[0])
+            old = os.path.join(keep_dir, existing[0])
             if existing[0].endswith(".ogg") and os.path.getsize(old) >= size:
                 return
             os.unlink(old)
-        shutil.move(path, os.path.join(CYCLES_KEEP_DIR, f"{week}_{fn}"))
+        shutil.move(path, os.path.join(keep_dir, f"{week}_{fn}"))
         log.info("Kept %s as weekly sample for %s", fn, week)
     except Exception as exc:
         log.warning("Weekly cycle archive failed for %s: %s", path, exc)
 
 
+def _rejected_stems() -> set:
+    """Names (no extension) of recordings judged not to be water."""
+    try:
+        with open(FLOW_REJECTED_JSONL) as f:
+            return {json.loads(l)['audio_file'].rsplit('.', 1)[0] for l in f if l.strip()}
+    except Exception:
+        return set()
+
+
 def _cleanup_old_files(log):
     now = time.time()
+    rejected = _rejected_stems()
     for directory, retain_days in [(CLIPS_DIR, CLIP_RETAIN_DAYS),
                                    (CYCLES_DIR, CYCLE_RETAIN_DAYS),
                                    (FLOW_CYCLES_DIR, CYCLE_RETAIN_DAYS)]:
@@ -805,7 +848,9 @@ def _cleanup_old_files(log):
             try:
                 if os.path.getmtime(path) < cutoff:
                     if directory == CYCLES_DIR:
-                        _archive_weekly_cycle(path, log)
+                        _archive_weekly_cycle(path, log, CYCLES_KEEP_DIR)
+                    elif directory == FLOW_CYCLES_DIR and fn.rsplit('.', 1)[0] not in rejected:
+                        _archive_weekly_cycle(path, log, FLOW_KEEP_DIR)
                     if os.path.exists(path):
                         os.unlink(path)
                     removed += 1
@@ -866,6 +911,7 @@ class CycleRecorder:
         self.click_count = 0
         self._chunks     = 0
         self._post_remain = 0
+        self._analysis   = None   # per-second spectrum of the pressure-HIGH part
 
     @property
     def active(self) -> bool:
@@ -879,6 +925,7 @@ class CycleRecorder:
         self.click_count = 0
         self._chunks     = 0
         self._fname      = f"cycle_{ts.strftime('%Y%m%d_%H%M%S')}.wav"
+        self._analysis   = FlowRecorder()
         self._tmp        = os.path.join(CYCLES_DIR, self._fname + ".tmp")
         self._wav        = wave.open(self._tmp, "w")
         self._wav.setnchannels(CHANNELS)
@@ -901,6 +948,8 @@ class CycleRecorder:
             return True
         self._wav.writeframes(raw)
         self._chunks += 1
+        if self.state == self.RECORDING:   # leave the post-roll out of the peak
+            self._analysis._add_second(np.frombuffer(raw, dtype=np.int16).astype(np.float32))
         if self._chunks >= self._MAX_CHUNKS:
             return False
         return True
@@ -926,7 +975,8 @@ class CycleRecorder:
         os.rename(self._tmp, final)
         duration_s = self._chunks * CHUNK_SAMPLES / SAMPLE_RATE
         _write_cycle_record(self.high_ts, self.low_ts, duration_s,
-                            self.click_count, self._fname, truncated)
+                            self.click_count, self._fname, truncated,
+                            extra=self._analysis._peak())
         log.info("CYCLE saved: %s  (%.0f s, %d clicks%s)",
                  self._fname, duration_s, self.click_count,
                  ", TRUNCATED" if truncated else "")
@@ -966,6 +1016,7 @@ class FlowRecorder:
     _SIG_MASK  = (_FREQS >= FLOW_SIGNAL_BAND[0]) & (_FREQS < FLOW_SIGNAL_BAND[1])
     _REF_MASK  = (_FREQS >= FLOW_REF_BAND[0])    & (_FREQS < FLOW_REF_BAND[1])
     _HANN      = np.hanning(_FFT_N).astype(np.float32)
+    _LOW_MASK  = _FREQS < FLOW_LOW_HZ
 
     def __init__(self):
         self.state    = self.IDLE
@@ -977,6 +1028,10 @@ class FlowRecorder:
         self._above_n = 0
         self._below_n = 0
         self._fft_buf: list[np.ndarray] = []   # accumulates samples for FFT
+        self._sec_buf: list[np.ndarray] = []       # current second of a recording
+        self._sec_stats: list[tuple] = []          # (ratio, low share) per second
+        self._spectrum = 0.0                       # summed magnitude spectrum
+        self._ratio_thresh = DEFAULT_FLOW_RATIO
         # Set by _finish() when a recording is saved; caller must clear after reading.
         self.last_finished: dict | None = None
 
@@ -1017,6 +1072,8 @@ class FlowRecorder:
             if self._wav:
                 self._wav.writeframes(raw)
             self._chunks += 1
+            self._ratio_thresh = ratio_thresh
+            self._add_second(samples)
             if above:
                 self._below_n = 0
             else:
@@ -1027,7 +1084,42 @@ class FlowRecorder:
             if self._chunks >= self._MAX_N:
                 self._finish(log, truncated=True)
 
+    def _add_second(self, samples) -> None:
+        self._sec_buf.append(samples)
+        if sum(len(b) for b in self._sec_buf) < self._FFT_N:
+            return
+        flat = np.concatenate(self._sec_buf)
+        self._sec_buf = [flat[self._FFT_N:]]
+        fft = np.abs(np.fft.rfft(flat[:self._FFT_N] / 32768.0 * self._HANN))
+        power = fft ** 2
+        self._spectrum = self._spectrum + fft
+        self._sec_stats.append((
+            float(fft[self._SIG_MASK].mean() / (fft[self._REF_MASK].mean() + 1e-9)),
+            float(power[self._LOW_MASK].sum() / (power.sum() + 1e-9))))
+
+    def _peak(self) -> dict:
+        """Strongest frequency in the signal band over the whole recording, and
+        how far it stands above the band's median. Logged for future GPM work."""
+        if not self._sec_stats:
+            return {}
+        band = self._spectrum[self._SIG_MASK]
+        i = int(band.argmax())
+        return {'peak_hz': round(float(self._FREQS[self._SIG_MASK][i])),
+                'peak_strength': round(float(band[i] / (np.median(band) + 1e-9)), 1)}
+
+    def _rejection(self) -> 'dict | None':
+        """Stats for a recording that doesn't sound like water, else None."""
+        if not self._sec_stats:
+            return None
+        ratios, lows = np.array(self._sec_stats).T
+        over = float((ratios >= self._ratio_thresh).mean())
+        low = float(np.median(lows))
+        if over >= FLOW_MIN_OVER_SHARE and low < FLOW_MAX_LOW_SHARE:
+            return None
+        return {'over_share': round(over, 2), 'low_share': round(low, 3)}
+
     def _start(self, log) -> None:
+        self._sec_buf, self._sec_stats, self._spectrum = [], [], 0.0
         self.state    = self.FLOWING
         self.start_ts = datetime.now()
         self._chunks  = 0
@@ -1052,11 +1144,20 @@ class FlowRecorder:
                 os.unlink(self._tmp)
             log.info("FLOW discarded (%.0fs < %.0fs min)", duration_s, FLOW_MIN_SECS)
             self.last_finished = None
+        elif (why := self._rejection()):
+            if self._tmp and os.path.exists(self._tmp):
+                os.rename(self._tmp, os.path.join(FLOW_CYCLES_DIR, self._fname))
+            _write_flow_record(self.start_ts, end_ts, duration_s, self._fname,
+                               truncated, path=FLOW_REJECTED_JSONL,
+                               extra={**why, **self._peak()})
+            log.info("FLOW rejected (not water): %s %s", self._fname, why)
+            self.last_finished = None
         else:
             final = os.path.join(FLOW_CYCLES_DIR, self._fname)
             if self._tmp and os.path.exists(self._tmp):
                 os.rename(self._tmp, final)
-            _write_flow_record(self.start_ts, end_ts, duration_s, self._fname, truncated)
+            _write_flow_record(self.start_ts, end_ts, duration_s, self._fname, truncated,
+                               extra=self._peak())
             log.info("FLOW saved: %s (%.0fs%s)", self._fname, duration_s,
                      ", TRUNCATED" if truncated else "")
             self.last_finished = {
@@ -1239,19 +1340,24 @@ def listen(cli_threshold: int):
             signal_counter += 1
             if signal_counter >= CHUNKS_PER_SEC:
                 signal_counter = 0
-                if not bypass_active and not flow_only:
+                if flow_only and cycle_rec.state == CycleRecorder.RECORDING \
+                        and (bypass_active or not _fill_valve_open()):
+                    cycle_rec.on_pressure_low(datetime.now(), log)
+                if not bypass_active:
                     new_state, new_ts = _read_signal()
                     if new_state != last_signal_state:
                         last_signal_state = new_state
                         ts_dt = datetime.fromtimestamp(new_ts) if new_ts else datetime.now()
                         if new_state == "HIGH":
-                            cycle_rec.on_pressure_high(ts_dt, log)
+                            # Filter mode: only record when we could be filling.
+                            if not flow_only or _fill_valve_open():
+                                cycle_rec.on_pressure_high(ts_dt, log)
                         elif new_state == "LOW":
                             cycle_rec.on_pressure_low(ts_dt, log)
 
             # ── cycle recording (normal mode) ──────────────────────────────
             pre_roll.append(raw)
-            if not bypass_active and not flow_only and cycle_rec.active:
+            if cycle_rec.active:
                 keep_going = cycle_rec.write(raw)
                 if not keep_going:
                     cycle_rec.finish(log, truncated=True)

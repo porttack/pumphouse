@@ -159,6 +159,15 @@ DOSATRON_REMOVED_TS = '2026-12-22T10:15:00'
 # Filter-only delivery rate, applied to pressure-HIGH flow time (monitor/filter_flow.py).
 # Owner estimate 3.5-4; night-time sensor readings on 2026-12-23 showed ~4.1.
 FILTER_FLOW_GPM = 3.75
+# A pressure-HIGH window only counts as water if the audio detector heard flow for
+# this fraction of it, or the tank then rose this much (2 sensor steps is ~25 gal).
+FLOW_CONFIRM_AUDIO_FRAC = 0.2
+FLOW_CONFIRM_RISE_GAL = 20
+# Short filter-mode cycles run at low pressure and the filters slow them, maybe to
+# nothing. Windows under this length count at the short rate, confirmed or not.
+# Rough placeholder (owner, 2026-12-25): to be calibrated separately.
+FILTER_SHORT_CYCLE_SECS = 420
+FILTER_SHORT_CYCLE_GPM = 0.3
 
 
 def water_mode(bypass_on: bool) -> str:
