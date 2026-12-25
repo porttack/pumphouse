@@ -1984,7 +1984,12 @@ def epaper_jpg():
     Query params: same as /api/epaper.bmp plus scale (default 4).
     """
     from monitor.epaper_jpg import render_epaper_jpg
+    from monitor.passkeys import full_access
+    # The car photo needs the same access as /api/ring.jpg; this URL is otherwise open.
+    show_cars = (request.args.get('tenant') == 'no' and request.args.get('public') != 'yes'
+                 and full_access())
     buf = render_epaper_jpg(
+        show_cars=show_cars,
         hours_explicit=request.args.get('hours', type=int),
         tenant_override=request.args.get('tenant'),
         occupied_override=request.args.get('occupied'),
@@ -1998,6 +2003,8 @@ def epaper_jpg():
     resp = _Resp(buf.read(), mimetype='image/jpeg')
     resp.headers['Content-Disposition'] = 'inline; filename="epaper.jpg"'
     resp.headers['Cache-Control'] = 'public, max-age=600, stale-if-error=172800'
+    if show_cars:
+        resp.headers['Cache-Control'] = 'private, no-store'
     return resp
 
 

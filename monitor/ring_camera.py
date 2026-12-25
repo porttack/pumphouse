@@ -101,7 +101,7 @@ def get_snapshot(token_file: Path, camera_name: str = '', force_refresh: bool = 
                 if vehicle_count is not None:
                     _write_count_cache(vehicle_count)
                 data = _stamp_timestamp(data, vehicle_count, avg_conf, boxes)
-                data = _add_exif_metadata(data, vehicle_count, avg_conf)
+                data = _add_exif_metadata(data, vehicle_count, avg_conf, boxes)
                 RING_CACHE_FILE.write_bytes(data)
                 logger.info('Ring snapshot fetched and cached (%d bytes, vehicles=%s, conf=%s)',
                             len(data), vehicle_count,
@@ -586,7 +586,8 @@ def _count_vehicles_yolov4(img, conf_threshold: float) -> Optional[tuple]:
 
 
 def _add_exif_metadata(jpeg_bytes: bytes, vehicle_count: Optional[int],
-                       avg_conf: Optional[float] = None) -> bytes:
+                       avg_conf: Optional[float] = None,
+                       boxes: Optional[list] = None) -> bytes:
     """Embed vehicle count and YOLO confidence in the JPEG UserComment EXIF tag."""
     try:
         import io
@@ -598,6 +599,9 @@ def _add_exif_metadata(jpeg_bytes: bytes, vehicle_count: Optional[int],
             comment = f'vehicles={vehicle_count}'
             if avg_conf is not None:
                 comment += f',conf={avg_conf:.2f}'
+            if boxes:
+                comment += ',boxes=' + ';'.join(
+                    ':'.join(str(int(v)) for v in b[:4]) for b in boxes)
         else:
             comment = 'vehicles=unknown'
         exif[0x9286] = comment.encode()
@@ -643,6 +647,15 @@ def read_vehicle_conf_from_exif(jpeg_bytes: bytes) -> Optional[float]:
     except Exception:
         pass
     return None
+
+
+def read_vehicle_boxes_from_exif(jpeg_bytes: bytes) -> list:
+    """[(x, y, w, h)] of the counted vehicles, in image pixels. Empty if none."""
+    try:
+        val = _parse_exif_comment(jpeg_bytes).get('boxes') or ''
+        return [tuple(int(v) for v in b.split(':')) for b in val.split(';') if b]
+    except Exception:
+        return []
 
 
 def get_cache_mtime() -> Optional[float]:

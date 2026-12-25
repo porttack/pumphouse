@@ -233,6 +233,34 @@ def _draw_ppm_line(draw, hours, left, right, top, bottom, s, font):
     draw.text((right + s(3), top + s(10)), 'ppm', font=font, fill=axis)
 
 
+def _draw_car_thumbnail(img, jpeg_bytes, x, y, max_w, max_h):
+    """Paste the part of the Ring snapshot that holds all the counted cars,
+    with their boxes, scaled to fit max_w x max_h. Returns the area covered."""
+    from monitor.ring_camera import read_vehicle_boxes_from_exif
+    boxes = read_vehicle_boxes_from_exif(jpeg_bytes)
+    if not boxes or max_h < 20:
+        return
+    photo = Image.open(io.BytesIO(jpeg_bytes)).convert('RGB')
+    left   = min(b[0] for b in boxes)
+    top    = min(b[1] for b in boxes)
+    right  = max(b[0] + b[2] for b in boxes)
+    bottom = max(b[1] + b[3] for b in boxes)
+    margin = max(4, (right - left) // 40)
+    left, top = max(0, left - margin), max(0, top - margin)
+    right, bottom = min(photo.width, right + margin), min(photo.height, bottom + margin)
+    crop = photo.crop((left, top, right, bottom))
+    ratio = min(max_w / crop.width, max_h / crop.height)
+    crop = crop.resize((max(1, int(crop.width * ratio)), max(1, int(crop.height * ratio))),
+                       Image.LANCZOS)
+    d = ImageDraw.Draw(crop)   # redraw: the snapshot's own lines vanish when shrunk
+    for bx, by, bw, bh in boxes:
+        d.rectangle([(bx - left) * ratio, (by - top) * ratio,
+                     (bx + bw - left) * ratio, (by + bh - top) * ratio],
+                    outline=(0, 230, 0), width=2)
+    img.paste(crop, (x, y))
+    return (x, y, x + crop.width, y + crop.height)
+
+
 # ── Main render function ───────────────────────────────────────────────────
 
 def render_epaper_jpg(
@@ -247,6 +275,7 @@ def render_epaper_jpg(
     reservations_csv = None,
     use_estimate: bool = False,  # show the live dosatron estimate as the current depth
     min_range_pct: float | None = None,  # override the min Y-axis span (default from config)
+    show_cars: bool = False,  # Ring photo of the cars: only for logged-in/maintenance viewers
 ) -> io.BytesIO:
     """
     Render a color JPEG of the e-paper display and return it as a BytesIO buffer.
@@ -276,6 +305,9 @@ def render_epaper_jpg(
             _parts.append(f'h{hours_explicit}')
         if scale != 4:
             _parts.append(f's{scale}')
+        # Has a camera photo in it, so it must never be served to anyone else.
+        if show_cars:
+            _parts.append('cars')
         _cache_file = 'epaper_jpg_cache' + ('_' + '_'.join(_parts) if _parts else '') + '.jpg'
     else:
         _cache_file = None
@@ -639,7 +671,6 @@ def render_epaper_jpg(
                               _spark_y_base + s(8), s(7), s, font_tiny,
                               tank_gallons - graph_gallons[0]
                               if tank_gallons is not None and graph_gallons else None)
-            draw.text((s(2), _spark_y_base - _SPARK_H - s(2)), 'psi', font=font_tiny, fill=AXIS_COLOR)
         except Exception:
             pass
 
@@ -712,6 +743,7 @@ def render_epaper_jpg(
     _COLOR_UNOCCUPIED         = ( 80, 200, 100)  # fresh green — unoccupied
     _COLOR_OCCUPIED_BYPASS    = (130,  85,  25)  # darker orange — occupied + bypass
     _COLOR_UNOCCUPIED_BYPASS  = ( 45, 120,  60)  # darker green — unoccupied + bypass
+    tank_segments = []   # kept so the line can be redrawn over the car photo
     if len(graph_gallons) >= 2:
         points = []
         for i, g in enumerate(graph_gallons):
@@ -726,6 +758,7 @@ def render_epaper_jpg(
             else:
                 color = _COLOR_UNOCCUPIED_BYPASS if byp else _COLOR_UNOCCUPIED
             draw.line([points[i], points[i + 1]], fill=color, width=2 * scale)
+            tank_segments.append(([points[i], points[i + 1]], color))
 
     if extras:
         try:
@@ -818,6 +851,19 @@ def render_epaper_jpg(
                         _vc_word = _NUM_WORDS[_vc] if 0 <= _vc < len(_NUM_WORDS) else str(_vc)
                         _vc_text = f'{_vc_word} car{"s" if _vc != 1 else ""}'
                         draw.text((graph_left + pad, py), _vc_text, font=font_over_tiny, fill=WHITE)
+                        py += draw.textbbox((0, 0), _vc_text, font=font_over_tiny)[3] + s(2)
+                    if show_cars and extras:
+                        box = _draw_car_thumbnail(img, _snap, graph_left + pad, py,
+                                                  s(56), graph_bottom - py - s(2))
+                        if box:   # graph lines go on top of the photo
+                            layer = Image.new('RGBA', img.size)
+                            top = ImageDraw.Draw(layer)
+                            for xy, color in tank_segments:
+                                top.line(xy, fill=color, width=2 * scale)
+                            _draw_ppm_line(top, hours, graph_left, graph_right,
+                                           graph_top, graph_bottom, s, font_tiny)
+                            part = layer.crop(box)
+                            img.paste(part, box, part)
             except Exception:
                 pass
         except Exception:
