@@ -6,6 +6,26 @@ Pending tasks, security items, ideas, and completed history.
 
 ## Pending
 
+### Wi-Fi reliability (added 2026-12-27) — apply only while on site
+
+**Why:** on 2026-12-27 the Pi was off Wi-Fi 06:01-10:12. It tried to move from the
+router's 2.4 GHz signal to 5 GHz, the move failed, and nearly every retry ended in
+"Association request to the driver failed" until a router reboot. Email and ntfy
+alerts failed to send meanwhile. Root cause is inferred, not proven.
+
+**Do these in person:** a bad network change can cut off all remote access.
+
+- [ ] **Run Ethernet to the Pi** if practical (`eth0` is unused)
+- [ ] **Lock Wi-Fi to 2.4 GHz**
+  - `sudo nmcli connection modify OnBlackberryHill 802-11-wireless.band bg`
+- [ ] **Turn off Wi-Fi power saving**
+  - `sudo nmcli connection modify OnBlackberryHill 802-11-wireless.powersave 2`
+- [ ] Apply the two settings with `sudo nmcli connection up OnBlackberryHill` (drops the
+  connection briefly) or a reboot; check with `iw dev wlan0 link` and `iw dev wlan0 get power_save`
+  - Undo: set `802-11-wireless.band ""` and `802-11-wireless.powersave 0`, then reconnect
+- [ ] **Wi-Fi watchdog:** if the router is unreachable for 5 minutes, restart Wi-Fi, then
+  reload the `brcmfmac` driver if that fails. Rate-limit it and test on site.
+
 ### Security (High Priority)
 
 - [x] **`pumphouse/certs/privkey.pem`** — excluded from git; `certs/` added to `.gitignore`; deploy hook manages cert updates
