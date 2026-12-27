@@ -674,11 +674,20 @@ def render_epaper_jpg(
         except Exception:
             pass
 
+    # Smaller text over the photo and along the bottom row at 2x+, where there's resolution to spare.
+    font_over, font_over_tiny = font_small, font_tiny
+    if scale >= 2:
+        try:
+            font_over      = ImageFont.truetype(_reg, s(8))
+            font_over_tiny = ImageFont.truetype(_reg, s(7))
+        except OSError:
+            pass
+
     # ── X-axis labels ────────────────────────────────────────────────────
     hours_label = f'{hours // 24}d ago' if hours % 24 == 0 else f'{hours}h ago'
-    hl_bbox = draw.textbbox((0, 0), hours_label, font=font_small)
+    hl_bbox = draw.textbbox((0, 0), hours_label, font=font_over)
     hl_w    = hl_bbox[2] - hl_bbox[0]
-    draw.text((graph_left + s(1), _label_y), hours_label, font=font_small, fill=AXIS_COLOR)
+    draw.text((graph_left + s(1), _label_y), hours_label, font=font_over, fill=AXIS_COLOR)
     try:
         if live_reading_ts:
             now_label = live_reading_ts.strftime('%-m/%d %-I:%M %p')
@@ -688,30 +697,30 @@ def render_epaper_jpg(
             now_label = (last_ts - timedelta(seconds=data_age)).strftime('%-m/%d %-I:%M %p')
     except Exception:
         now_label = 'now'
-    nl_bbox = draw.textbbox((0, 0), now_label, font=font_small)
+    nl_bbox = draw.textbbox((0, 0), now_label, font=font_over)
     nl_w    = nl_bbox[2] - nl_bbox[0]
     draw.text((graph_right - nl_w - s(1), _label_y),
-              now_label, font=font_small, fill=AXIS_COLOR)
+              now_label, font=font_over, fill=AXIS_COLOR)
 
 
     # Re-center flow label in the gap between the two x-axis labels
     try:
         _gap_left  = graph_left + s(1) + hl_w + s(2)
         _gap_right = graph_right - nl_w - s(1) - s(2)
-        _fl_bbox   = draw.textbbox((0, 0), _flow_label, font=font_tiny)
+        _fl_bbox   = draw.textbbox((0, 0), _flow_label, font=font_over_tiny)
         _fl_w      = _fl_bbox[2] - _fl_bbox[0]
         _fl_h      = _fl_bbox[3] - _fl_bbox[1]
         _fl_x      = _gap_left + (_gap_right - _gap_left - _fl_w) // 2
-        _fl_y      = _label_y + (draw.textbbox((0,0), 'X', font=font_small)[3] - _fl_h) // 2
+        _fl_y      = _label_y + (draw.textbbox((0,0), 'X', font=font_over)[3] - _fl_h) // 2
         _label_color = (30, 150, 60) if _full_flow else _FLOW_TEXT_COLOR
         _bypass_live = rows and rows[-1].get('relay_bypass', '').upper() == 'ON'
         if _bypass_live and _gph_str and _flow6 is not None:
             _prefix   = f'{_flow6:.1f}% {_arrow}'
-            _prefix_w = draw.textbbox((0, 0), _prefix, font=font_tiny)[2]
-            draw.text((_fl_x, _fl_y), _prefix, font=font_tiny, fill=_label_color)
-            draw.text((_fl_x + _prefix_w, _fl_y), _gph_str, font=font_tiny, fill=_BYPASS_COLOR)
+            _prefix_w = draw.textbbox((0, 0), _prefix, font=font_over_tiny)[2]
+            draw.text((_fl_x, _fl_y), _prefix, font=font_over_tiny, fill=_label_color)
+            draw.text((_fl_x + _prefix_w, _fl_y), _gph_str, font=font_over_tiny, fill=_BYPASS_COLOR)
         else:
-            draw.text((_fl_x, _fl_y), _flow_label, font=font_tiny, fill=_label_color)
+            draw.text((_fl_x, _fl_y), _flow_label, font=font_over_tiny, fill=_label_color)
     except Exception:
         pass
 
@@ -769,14 +778,6 @@ def render_epaper_jpg(
 
     # ── Text overlays: white, no backing ────────────────────────────────
     WHITE = (255, 255, 255)
-    # Smaller text over the photo at 2x+, where there's resolution to spare.
-    font_over, font_over_tiny = font_small, font_tiny
-    if scale >= 2:
-        try:
-            font_over      = ImageFont.truetype(_reg, s(8))
-            font_over_tiny = ImageFont.truetype(_reg, s(7))
-        except OSError:
-            pass
     pad   = s(2)
     py    = graph_top + pad
 
