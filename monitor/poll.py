@@ -1656,6 +1656,12 @@ class SimplifiedMonitor:
                     except Exception:
                         pass
 
+                    try:
+                        from monitor.filter_calibration import update_filter_calibration
+                        update_filter_calibration()
+                    except Exception:
+                        pass
+
                     _record_bypass_calibration(
                         occupied_status=occupied_status,
                         bypass_on=(snapshot_data['relay_status'].get('bypass') == 'ON'),

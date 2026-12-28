@@ -660,6 +660,16 @@ def api_fills():
         resp = jsonify({'hours': hours, 'daily': True, 'fills': daily_fills(120 if hours > 720 else 30)})
     else:
         resp = jsonify({'hours': hours, 'fills': recent_fills(hours)})
+    from monitor.config import DOSATRON_INSTALLED
+    if not DOSATRON_INSTALLED:
+        from monitor.filter_calibration import status
+        s = status()
+        data = resp.get_json()
+        data['rate_note'] = (
+            f"Filter rate: {s['gpm']:.1f} GPM, measured over {s['minutes']} min of empty-house pumping."
+            if s['calibrated'] else
+            f"Filter rate: {s['gpm']:.1f} GPM, assumed ({s['minutes']} min measured so far).")
+        resp = jsonify(data)
     resp.headers['Cache-Control'] = 'no-store'
     return resp
 
@@ -1113,6 +1123,7 @@ def water2_status():
       </tr></thead>
       <tbody id="fills-body"><tr><td colspan="12">Loading&hellip;</td></tr></tbody>
     </table>
+    <div class="flow-ts" id="fills-rate"></div>
     <div class="flow-ts">GPM = gallons &divide; duration, so it's rough (bypass GPM is the assumed/calibrated rate; dosatron includes idle time in the pressure window). Gallons are estimates (clicks &times; gal/click; bypass flow time &times; GPM; filter-only: pressure-HIGH time while filling &times; assumed GPM). Tank: sensor readings before and after the fill, ~ = estimate. Gal out = gal in minus tank gain (needs real tank readings before and after), 0 if the tank didn't move. The sensor moves in ~13 gal steps. <span style="color:#ffe135">Yellow</span> = a reading that went up one step and came back, so the rise (and any Gal out from it) probably didn't happen. ppm is the rough model.</div>
   </div>
   {controls_html}
@@ -1631,6 +1642,7 @@ def water2_status():
             ).join(' ');
           }};
           const trend = (a, b) => (a === null || b === null || a === b) ? '' : (b > a ? ' class="up"' : ' class="down"');
+          document.getElementById('fills-rate').textContent = d.rate_note || '';
           body.innerHTML = d.fills.map((f, i) => {{
             const t = new Date(f.start_ts);
             let when;

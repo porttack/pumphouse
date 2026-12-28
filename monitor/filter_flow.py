@@ -141,7 +141,7 @@ def _is_confirmed(s, e, next_start, episodes, readings) -> bool:
 
 def weighted_windows(start_unix: float, end_unix: float) -> list:
     """(start, end, weight) for every window that counts as water, clipped to the
-    range. Gallons = (end - start) / 60 x FILTER_FLOW_GPM x weight: short filter-mode
+    range. Gallons = (end - start) / 60 x flow_gpm() x weight: short filter-mode
     cycles always count at the reduced rate; longer ones count in full if confirmed."""
     try:
         wins = _all_windows()
@@ -157,7 +157,7 @@ def weighted_windows(start_unix: float, end_unix: float) -> list:
             continue
         full_end = now if e is None else e
         if full_end - s < config.FILTER_SHORT_CYCLE_SECS and s not in _bypass_starts:
-            weight = config.FILTER_SHORT_CYCLE_GPM / config.FILTER_FLOW_GPM
+            weight = config.FILTER_SHORT_CYCLE_GPM / flow_gpm()
         elif _is_confirmed(s, full_end, wins[i + 1][0] if i + 1 < len(wins) else float('inf'),
                            episodes, readings):
             weight = 1.0
@@ -199,6 +199,7 @@ def is_flowing() -> bool:
 def flow_gpm() -> float:
     """Rate to apply to flow time in the current mode."""
     if not config.DOSATRON_INSTALLED:
-        return config.FILTER_FLOW_GPM
+        from monitor.filter_calibration import status
+        return status()['gpm']
     from monitor.bypass_calibration import get_calibrated_bypass_gpm
     return get_calibrated_bypass_gpm()

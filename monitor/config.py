@@ -157,8 +157,17 @@ CHLORINE_STEADY_STATE_PPM = 8.0  # dosatron steady-state ppm; was 10.0 (strip-me
 DOSATRON_INSTALLED = False
 DOSATRON_REMOVED_TS = '2026-12-22T10:15:00'
 # Filter-only delivery rate, applied to pressure-HIGH flow time (monitor/filter_flow.py).
-# Owner estimate 3.5-4; night-time sensor readings on 2026-12-23 showed ~4.1.
-FILTER_FLOW_GPM = 3.75
+# 1.5 set 2026-12-27: with the house empty, 10:23-15:48 rose ~51 gal over ~33 min of
+# pump-pressure time (roughly 1-2 GPM at slow fill). Was 3.75. Still being checked.
+FILTER_FLOW_GPM = 1.5
+# Measured filter-mode rate (monitor/filter_calibration.py) replaces FILTER_FLOW_GPM
+# once enough empty-house pumping time has been seen.
+FILTER_CAL_MIN_MINUTES = 60      # pumping time needed before trusting it
+FILTER_CAL_MIN_RISE_GAL = 38     # ~3 sensor steps; smaller rises are too coarse
+FILTER_CAL_DROP_GAL = 38         # a fall this big between readings cuts the stretch
+FILTER_CAL_CLEANING_END_HOUR = 15  # ignore checkout day before this hour
+FILTER_CAL_DAYS = 30             # only recent stretches, so the rate can change
+FILTER_CAL_GPM_RANGE = (0.5, 6.0)  # outside this, something is wrong: don't use it
 # A pressure-HIGH window only counts as water if the audio detector heard flow for
 # this fraction of it, or the tank then rose this much (2 sensor steps is ~25 gal).
 FLOW_CONFIRM_AUDIO_FRAC = 0.2
