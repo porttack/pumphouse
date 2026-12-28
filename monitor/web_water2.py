@@ -1124,7 +1124,7 @@ def water2_status():
       <tbody id="fills-body"><tr><td colspan="12">Loading&hellip;</td></tr></tbody>
     </table>
     <div class="flow-ts" id="fills-rate"></div>
-    <div class="flow-ts">GPM = gallons &divide; duration, so it's rough (bypass GPM is the assumed/calibrated rate; dosatron includes idle time in the pressure window). Gallons are estimates (clicks &times; gal/click; bypass flow time &times; GPM; filter-only: pressure-HIGH time while filling &times; assumed GPM). Tank: sensor readings before and after the fill, ~ = estimate. Gal out = gal in minus tank gain (needs real tank readings before and after), 0 if the tank didn't move. The sensor moves in ~13 gal steps. <span style="color:#ffe135">Yellow</span> = a reading that went up one step and came back, so the rise (and any Gal out from it) probably didn't happen. ppm is the rough model.</div>
+    <div class="flow-ts">GPM = gallons &divide; duration, so it's rough (bypass GPM is the assumed/calibrated rate; dosatron includes idle time in the pressure window). Gallons are estimates (clicks &times; gal/click; bypass flow time &times; GPM; filter-only: pressure-HIGH time while filling &times; assumed GPM). Tank: sensor readings before and after the fill, ~ = estimate. Gal out = gal in minus tank gain (needs real tank readings before and after), 0 if the tank didn't move. The sensor moves in ~13 gal steps. * = includes a manual correction. <span style="color:#ffe135">Yellow</span> = a reading that went up one step and came back, so the rise (and any Gal out from it) probably didn't happen. ppm is the rough model.</div>
   </div>
   {controls_html}
   {maint_html}
@@ -1663,7 +1663,7 @@ def water2_status():
               ? f.gallons_in + ' (' + f.dosatron_gallons + ' + ' + f.bypass_gallons + ')'
               : f.gallons_in;
             return '<tr><td>' + when + '</td>'
-              + '<td' + sus + '>' + (f.house_gallons === null || f.house_gallons === undefined ? dash : '~' + f.house_gallons) + '</td>'
+              + '<td' + sus + '>' + (f.house_gallons === null || f.house_gallons === undefined ? dash : '~' + f.house_gallons) + (f.adjusted ? '*' : '') + '</td>'
               + '<td' + trend(f.house_gallons === undefined || f.tank_flat || f.tank_suspect ? null : f.house_gallons, f.gallons_in) + '>' + gal + '</td>'
               + '<td class="k-' + f.kind + '">' + typeLabel(f) + '</td>'
               + '<td>' + mmss(f.flow_seconds) + '</td>'

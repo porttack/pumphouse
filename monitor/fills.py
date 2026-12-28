@@ -122,6 +122,26 @@ def _audio_index(start_unix: float) -> 'tuple[list, list]':
             load(FLOW_CYCLES_JSONL, 'start_ts', FLOW_CYCLES_DIR))
 
 
+def _manual_use() -> 'list[tuple[float, float]]':
+    """(unix, gallons) of water the owner knows was used but the tank balance
+    missed: it came in and went out, so it is added to both gal in and gal out.
+    One JSON object per line: {"ts": ..., "gallons": ..., "note": ...}."""
+    import json
+    from monitor.config import DATA_DIR
+    out = []
+    try:
+        with open(DATA_DIR / 'water_adjustments.jsonl') as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                    out.append((datetime.fromisoformat(r['ts']).timestamp(), float(r['gallons'])))
+                except Exception:
+                    pass
+    except OSError:
+        pass
+    return out
+
+
 def _blip_times(snaps: 'list[dict]') -> 'set[float]':
     """Snapshot times whose reading is suspect: up one sensor step, then back."""
     runs = []       # [gallons, [times]] for each stretch of equal readings
@@ -304,6 +324,13 @@ def recent_fills(hours: float = 24.0) -> 'list[dict]':
             'audio': audio,
             'peak_hz': max(peaks)[1] if peaks else None,   # from the longest recording
         })
+    # Manual corrections go on the fill nearest in time (GPM is left as measured).
+    for t, gal in _manual_use():
+        if out and t >= start:
+            i = min(range(len(fills)), key=lambda k: abs(fills[k]['start'] - t))
+            out[i]['gallons_in'] = round(out[i]['gallons_in'] + gal, 1)
+            out[i]['house_gallons'] = round((out[i]['house_gallons'] or 0) + gal, 1)
+            out[i]['adjusted'] = True
     out.reverse()
     return out
 
@@ -424,4 +451,10 @@ def daily_fills(days: int = 30) -> 'list[dict]':
             'ppm_after': round(ppm[-1], 1) if ppm else None,
             'purge': x['purge'], 'cars': x['cars'],
         })
+    for t, gal in _manual_use():
+        for row in rows:
+            if row['date'] == datetime.fromtimestamp(t).date().isoformat():
+                row['gallons_in'] = round(row['gallons_in'] + gal, 1)
+                row['house_gallons'] = round((row['house_gallons'] or 0) + gal, 1)
+                row['adjusted'] = True
     return rows
