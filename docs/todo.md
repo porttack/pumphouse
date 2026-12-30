@@ -26,6 +26,21 @@ alerts failed to send meanwhile. Root cause is inferred, not proven.
 - [ ] **Wi-Fi watchdog:** if the router is unreachable for 5 minutes, restart Wi-Fi, then
   reload the `brcmfmac` driver if that fails. Rate-limit it and test on site.
 
+### USB SSD install (added 2026-12-30) — on site
+
+USB 3 devices and cables can interfere with 2.4 GHz Wi-Fi, mostly during transfers,
+and 2.4 GHz is the band the section above locks to.
+
+- [ ] **Baseline before plugging in the SSD:** `iw dev wlan0 link`,
+  `ping -c 300 -i 0.2 <router IP>` (signal, packet loss, ping time),
+  `vcgencmd get_throttled`, `vcgencmd measure_temp`
+- [ ] **Plug the SSD into a USB 2 port** (black), copy a large file to it and repeat
+  the same checks while the copy runs
+- [ ] **Only if USB 3 speed is needed:** move it to a blue port and repeat. Use a short,
+  well-shielded cable and keep the SSD away from the Pi
+- [ ] **Check power and heat:** under-voltage or temperature flags in `get_throttled`
+- [ ] If booting from the SSD, try that at home on a spare Pi first if one is available
+
 ### Security (High Priority)
 
 - [x] **`pumphouse/certs/privkey.pem`** — excluded from git; `certs/` added to `.gitignore`; deploy hook manages cert updates
