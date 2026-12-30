@@ -106,7 +106,8 @@ If `ffprobe` returns `Duration: N/A` with no stream info, the file's moov atom i
 | `WINDOW_BEFORE` | 60 min | Capture starts this many minutes before sunset |
 | `WINDOW_AFTER` | 60 min | Capture ends this many minutes after sunset |
 | `OUTPUT_FPS` | 24 | Playback frame rate of output MP4 |
-| `OUTPUT_CRF` | 33 | H.264 quality (lower = better; 23 = default) |
+| `OUTPUT_CRF` | 30 | H.264 quality (lower = better; 23 = default) |
+| `ENCODE_PRESET` | veryfast | x264 preset. Encoding also runs on one thread at `nice 10` to limit heat |
 | `CROP_BOTTOM` | 120 px | Pixels removed from bottom at capture time (privacy) |
 | `SNAPSHOT_OFFSET_MINUTES` | 35 min | Snapshot taken this many minutes after sunset |
 | `RETENTION_DAYS` | 30 days | Keep every daily timelapse for this period |

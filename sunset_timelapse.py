@@ -41,7 +41,14 @@ RETENTION_DAYS   = 30    # keep every day's timelapse for this many days
 WEEKLY_YEARS     = 3     # after RETENTION_DAYS, keep one per ISO week for this many years
 KEEP_MIN_STARS   = 4     # always keep videos with avg rating >= this (None to disable)
 OUTPUT_FPS       = 24    # output video frame rate
-OUTPUT_CRF       = 33    # H.264 quality (lower = better; 23 = default, 35 = ~40x smaller)
+OUTPUT_CRF       = 30    # H.264 quality (lower = better). 33 before 2026-12-30; lowered to offset veryfast
+# Encoding runs on one core at low priority with a light preset, to keep the Pi
+# cool. On 360 frames (2026-12-30): ~1/3 the CPU time of the x264 defaults on
+# four cores, about the same wall time.
+ENCODE_PRESET    = 'veryfast'
+ENCODE_NICE      = ['nice', '-n', '10']
+DECODE_LIMITS    = ['-threads', '1', '-filter_threads', '1']   # go before -i
+ENCODE_LIMITS    = ['-preset', ENCODE_PRESET, '-threads', '1']
 PREVIEW_INTERVAL = 2400  # seconds between partial preview assemblies (40 min)
 CROP_BOTTOM      = 120   # pixels to remove from the bottom of each frame at capture time
                          # (source/video pixels, not display pixels; 0 = no crop)
@@ -120,11 +127,11 @@ def assemble_timelapse(frames_dir, output_path, fps=OUTPUT_FPS):
     pattern = str(frames_dir / 'frame_%04d.jpg')
     tmp = output_path.with_suffix(f'.tmp{threading.get_ident()}.mp4')
     cmd = [
-        'ffmpeg', '-y',
+        *ENCODE_NICE, 'ffmpeg', '-y', *DECODE_LIMITS,
         '-framerate', str(fps),
         '-i', pattern,
         '-frames:v', str(n),   # only the completed frames
-        '-c:v', 'libx264',
+        '-c:v', 'libx264', *ENCODE_LIMITS,
         '-vf', 'scale=in_range=full:out_range=tv,format=yuv420p',
         '-crf', str(OUTPUT_CRF),
         '-movflags', '+faststart',
@@ -151,9 +158,9 @@ def _generate_zoom(source: Path) -> None:
         return
     tmp = zoom_path.with_suffix('.tmp.mp4')
     cmd = [
-        'ffmpeg', '-y', '-i', str(source),
+        *ENCODE_NICE, 'ffmpeg', '-y', *DECODE_LIMITS, '-i', str(source),
         '-vf', ZOOM_CROP + ',scale=in_range=full:out_range=tv,format=yuv420p',
-        '-c:v', 'libx264', '-crf', str(OUTPUT_CRF), '-preset', 'fast',
+        '-c:v', 'libx264', '-crf', str(OUTPUT_CRF), *ENCODE_LIMITS,
         '-movflags', '+faststart',
         str(tmp),
     ]
