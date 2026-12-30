@@ -21,12 +21,14 @@ def _compute():
     return {
         'total': len(lines),
         'security': len(security),
+        'packages': [l.split('/')[0] + (' (security)' if l in security else '')
+                     for l in lines],
         'reboot_required': os.path.exists('/var/run/reboot-required'),
     }
 
 
 def get_pending_updates():
-    """Return {'total','security','reboot_required'} (cached 1h), or None on error."""
+    """Return {'total','security','packages','reboot_required'} (cached 1h), or None on error."""
     now = time.time()
     with _lock:
         if _cache['data'] is not None and now - _cache['ts'] < _CACHE_SECONDS:
