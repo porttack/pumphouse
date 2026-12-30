@@ -23,12 +23,29 @@ DISK=$(df -h / | tail -1 | awk '{print "Used:"$3"/"$2" ("$5")"}')
 # Get uptime
 UPTIME=$(uptime -p)
 
-# Log everything
-echo "[$DATE] Temp=$TEMP | Throttled=$THROTTLED | Mem=$MEM_INFO | Load=$LOAD | Disk=$DISK | Uptime=$UPTIME" >> "$LOG_FILE"
+# Busiest process over a 2 s sample (100% = one core). Only the program name and
+# any Python module/script are kept, so arguments such as tokens never get logged.
+TOP=$(top -b -c -w 512 -d 2 -n 2 | awk '
+    $1 == "PID" { block++; next }
+    block == 2 && $1 ~ /^[0-9]+$/ && $12 != "top" {
+        name = $12; sub(/.*\//, "", name)
+        for (i = 13; i <= NF; i++) {
+            if ($i == "-m") { name = name ":" $(i+1); break }
+            if ($i ~ /\.py$/) { s = $i; sub(/.*\//, "", s); name = name ":" s; break }
+        }
+        print name " " $9 "%"; exit
+    }')
 
-# Check for critical conditions and log warnings
+# Status from the previous sample, read before this one is appended
+PREVIOUS=$(tail -n 20 "$LOG_FILE" 2>/dev/null | grep -o 'Throttled=throttled=0x[0-9a-fA-F]*' | tail -n 1 | grep -o '0x.*')
+
+# Log everything
+echo "[$DATE] Temp=$TEMP | Throttled=$THROTTLED | Mem=$MEM_INFO | Load=$LOAD | Disk=$DISK | Uptime=$UPTIME | Top=$TOP" >> "$LOG_FILE"
+
+# Bits 0-3 are what is happening now; bits 16-19 stay set until reboot. Warn while
+# something is active, or once when the status changes to a new non-zero value.
 THROTTLED_VALUE=$(echo "$THROTTLED" | cut -d'=' -f2)
-if [ "$THROTTLED_VALUE" != "0x0" ]; then
+if (( THROTTLED_VALUE & 0xF )) || { (( THROTTLED_VALUE != 0 )) && [ "$THROTTLED_VALUE" != "$PREVIOUS" ]; }; then
     echo "[$DATE] WARNING: Throttling detected! $THROTTLED" >> "$LOG_FILE"
     logger -t system_health "WARNING: Throttling detected! $THROTTLED"
 fi

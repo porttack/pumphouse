@@ -18,16 +18,17 @@ Continuous monitoring of Pi system vitals to diagnose unexpected reboots and sys
 - **CPU load**: 1, 5, and 15-minute load averages
 - **Disk usage**: Root filesystem percentage
 - **Uptime**: Time since last boot
+- **Busiest process**: name and CPU share over a 2-second sample (100% = one core). Arguments are not recorded
 
 ### Log format
 
 ```
-[YYYY-MM-DD HH:MM:SS] Temp=XX.X'C | Throttled=throttled=0xN | Mem=Total:X.XGi Used:X.XGi Free:XMi Available:X.XGi | Load=X.XX, X.XX, X.XX | Disk=Used:XG/XG (XX%) | Uptime=up X hours, X minutes
+[YYYY-MM-DD HH:MM:SS] Temp=XX.X'C | Throttled=throttled=0xN | Mem=Total:X.XGi Used:X.XGi Free:XMi Available:X.XGi | Load=X.XX, X.XX, X.XX | Disk=Used:XG/XG (XX%) | Uptime=up X hours, X minutes | Top=name X.X%
 ```
 
 ### Alerts
 
-When critical conditions are detected, the script logs a `WARNING` entry and sends to the system journal via `logger`.
+The script logs a `WARNING` entry, and sends it to the system journal via `logger`, while a condition is active (bits `0x1`–`0x8`), or once when the status changes to a new non-zero value. A "has occurred since boot" bit alone does not repeat the warning.
 
 ---
 
