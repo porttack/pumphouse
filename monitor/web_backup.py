@@ -21,11 +21,12 @@ backup_bp = Blueprint('backup', __name__)
 
 LOG_CSV = Path.home() / '.local/share/pumphouse/backup_log.csv'
 DETAIL_JSONL = Path.home() / '.local/share/pumphouse/backup_detail.jsonl'
+RESTORE_CSV = Path.home() / '.local/share/pumphouse/restore_test.csv'
 
 NOT_BACKED_UP = [
     ('Python virtualenvs (venv)', 'rebuild from requirements.txt'),
     ('OS and installed packages (/usr/lib, /usr/share, /usr/bin)', 'reinstall from the saved apt package list'),
-    ('System logs (/var/log, ~4 GB) and caches', 'regenerated'),
+    ('System logs (/var/log, journal capped at 200 MB) and caches', 'regenerated'),
     ('VS Code server and extensions', 'reinstalled on connect'),
     ('Docker data', 'no containers or images exist'),
 ]
@@ -101,6 +102,26 @@ def _ago(dt, now):
     if sec < 172800:
         return f'{sec / 3600:.0f} h ago'
     return f'{sec / 86400:.0f} days ago'
+
+
+def _restore_html(now):
+    """Banner for the weekly restore test (bin/restic_restore_test.py)."""
+    rows = []
+    if RESTORE_CSV.exists():
+        with open(RESTORE_CSV, newline='') as f:
+            rows = list(csv.DictReader(f))
+    if not rows:
+        return '<div class="banner warn"><b>Restore never tested</b></div>'
+    last = rows[-1]
+    when = datetime.fromisoformat(last['ts'])
+    if last['status'] != 'ok':
+        level, msg, sub = 'bad', 'Restore test FAILED', html.escape(last['error'][:220])
+    else:
+        overdue = (now - when).days > 8
+        level, msg = ('warn', 'Restore test overdue') if overdue else ('good', 'Restore test passed')
+        sub = f'{_int(last["files"])} sample files, {_mb(_int(last["bytes"]))}, snapshot {html.escape(last["snapshot"])}'
+    return (f'<div class="banner {level}"><b>{msg}</b><span>{_ago(when, now)} ({when:%a %b %-d}) · '
+            f'{sub} · run on this Pi</span></div>')
 
 
 def _summary_html(rows, repo_now, detail, est_now):
@@ -305,6 +326,7 @@ details summary{{cursor:pointer;list-style:none}}summary.sm{{color:var(--mut);fo
 </style></head><body><main>
 <h1>Pi backup → Cloudflare R2</h1>
 {summary}
+{_restore_html(datetime.now())}
 <h2>What's in the latest backup</h2>
 {contents}
 <h2>Recent runs — what changed</h2>
