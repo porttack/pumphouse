@@ -93,6 +93,8 @@ DEFAULT_FLOW_RATIO     = 22.0   # score threshold between quiet(12) and flow(39)
 FLOW_SIGNAL_BAND       = (100, 400)    # Hz — hollow resonance lives here
 FLOW_REF_BAND          = (1000, 4000)  # Hz — flat background reference
 FLOW_FFT_SECS          = 1.0    # accumulate this many seconds before scoring
+FLOW_SCORE_EVERY       = 8      # chunks between scores (~93 ms); each still covers 1 s.
+                                # Scoring every chunk used ~75% of a Pi 4 core.
 FLOW_START_SECS        = 5.0    # score must stay above threshold this long to start
 FLOW_STOP_SECS         = 10.0   # score must stay below threshold this long to stop
 FLOW_MIN_SECS          = 15.0   # discard recordings shorter than this
@@ -1032,6 +1034,8 @@ class FlowRecorder:
         self._sec_stats: list[tuple] = []          # (ratio, low share) per second
         self._spectrum = 0.0                       # summed magnitude spectrum
         self._ratio_thresh = DEFAULT_FLOW_RATIO
+        self._score_age = 0                        # chunks since last scored
+        self._last_score: float | None = None
         # Set by _finish() when a recording is saved; caller must clear after reading.
         self.last_finished: dict | None = None
 
@@ -1058,7 +1062,11 @@ class FlowRecorder:
         while sum(len(b) for b in self._fft_buf) > self._FFT_N * 2:
             self._fft_buf.pop(0)
 
-        score = self._score(min_rms)
+        self._score_age += 1
+        if self._last_score is None or self._score_age >= FLOW_SCORE_EVERY:
+            self._last_score = self._score(min_rms)
+            self._score_age = 0
+        score = self._last_score
         above = (score is not None) and (score >= ratio_thresh)
 
         if self.state == self.IDLE:
