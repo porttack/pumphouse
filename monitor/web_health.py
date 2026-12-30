@@ -93,7 +93,7 @@ def buckets(samples, key, start, step, n):
     return out
 
 
-def chart(values, start, step, unit, lo, hi, limit=None, tick='%-I %p'):
+def chart(values, start, step, unit, lo, hi, limit=None, tick='%-I %p', ticks=6):
     """One-series SVG line chart with gaps, gridlines and a tooltip per bucket."""
     w, h, left, bottom, top = 860, 180, 38, 20, 8
     n, pw, ph = len(values), w - left - 4, h - bottom - top
@@ -107,9 +107,11 @@ def chart(values, start, step, unit, lo, hi, limit=None, tick='%-I %p'):
         v = lo + (hi - lo) * k / 4
         parts.append(f'<line class="grid" x1="{left}" x2="{w - 4}" y1="{y(v):.1f}" y2="{y(v):.1f}"/>'
                      f'<text x="{left - 6}" y="{y(v) + 4:.1f}" text-anchor="end">{v:.3g}</text>')
-    for k in range(6):
-        i = k * n // 6
-        parts.append(f'<text x="{x(i):.1f}" y="{h - 4}">{(start + step * i):{tick}}</text>')
+    for k in range(ticks):
+        i = k * n // ticks
+        at = left + pw * i / n
+        parts.append(f'<line class="grid" x1="{at:.1f}" x2="{at:.1f}" y1="{top}" y2="{top + ph}"/>'
+                     f'<text x="{at:.1f}" y="{h - 4}">{(start + step * i):{tick}}</text>')
     if limit is not None:
         parts.append(f'<line class="limit" x1="{left}" x2="{w - 4}" y1="{y(limit):.1f}" y2="{y(limit):.1f}"/>'
                      f'<text class="lim" x="{w - 6}" y="{y(limit) - 4:.1f}" text-anchor="end">'
@@ -195,9 +197,13 @@ def render(now, state, samples):
         f'<tr><td>{html.escape(k)}</td><td class="{"good" if v == "active" else "bad"}">'
         f'{"✓" if v == "active" else "✗"} {html.escape(v)}</td></tr>' for k, v in state['services'].items())
 
-    def charts(start, step, n, tick, rows):
-        return (f'<h3>Temperature (°C)</h3>{chart(buckets(rows, "temp", start, step, n), start, step, "°C", 30, 90, LIMIT_C, tick)}'
-                f'<h3>Load average, 1 minute</h3>{chart(buckets(rows, "load", start, step, n), start, step, "", 0, 4, None, tick)}')
+    # whole calendar days, so the same time of day lines up from one day to the next
+    week_start = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=6)
+    week = [s for s in samples if s['ts'] >= week_start]
+
+    def charts(start, step, n, tick, rows, ticks=6):
+        return (f'<h3>Temperature (°C)</h3>{chart(buckets(rows, "temp", start, step, n), start, step, "°C", 30, 90, LIMIT_C, tick, ticks)}'
+                f'<h3>Load average, 1 minute</h3>{chart(buckets(rows, "load", start, step, n), start, step, "", 0, 4, None, tick, ticks)}')
 
     spells = hot_spells(samples)
     spell_rows = ''.join(
@@ -239,6 +245,8 @@ th{{color:var(--mut)}}td.n{{text-align:right;font-variant-numeric:tabular-nums}}
 <div class="tiles">{tiles}</div>
 <h2>Last 24 hours</h2>
 {charts(day_start, timedelta(minutes=5), 288, '%-I %p', day)}
+<h2>Last 7 days (highest reading each 15 minutes)</h2>
+{charts(week_start, timedelta(minutes=15), 672, '%a %b %-d', week, 7)}
 <h2>Last 30 days (highest reading each hour)</h2>
 {charts(month_start, timedelta(hours=1), 720, '%b %-d', samples)}
 <h2>Hot spells, last 30 days</h2>
