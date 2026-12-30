@@ -94,6 +94,7 @@ from monitor.web_ring import ring_bp  # noqa: E402
 from monitor.web_weather import weather_bp  # noqa: E402
 from monitor.web_water2 import water2_bp  # noqa: E402
 from monitor.web_backup import backup_bp  # noqa: E402
+from monitor.web_health import health_bp  # noqa: E402
 from monitor.passkeys import passkeys_bp, requires_auth, requires_full_access, require_login_for_direct_access  # noqa: E402
 from monitor.web_sitemap import sitemap_bp  # noqa: E402
 app.register_blueprint(timelapse_bp)
@@ -102,6 +103,7 @@ app.register_blueprint(ring_bp)
 app.register_blueprint(weather_bp)
 app.register_blueprint(water2_bp)
 app.register_blueprint(backup_bp)
+app.register_blueprint(health_bp)
 app.register_blueprint(passkeys_bp)
 app.register_blueprint(sitemap_bp)
 

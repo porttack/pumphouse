@@ -22,6 +22,7 @@ backup_bp = Blueprint('backup', __name__)
 LOG_CSV = Path.home() / '.local/share/pumphouse/backup_log.csv'
 DETAIL_JSONL = Path.home() / '.local/share/pumphouse/backup_detail.jsonl'
 RESTORE_CSV = Path.home() / '.local/share/pumphouse/restore_test.csv'
+CHECK_CSV = Path.home() / '.local/share/pumphouse/restic_check.csv'
 
 NOT_BACKED_UP = [
     ('Python virtualenvs (venv)', 'rebuild from requirements.txt'),
@@ -104,24 +105,37 @@ def _ago(dt, now):
     return f'{sec / 86400:.0f} days ago'
 
 
-def _restore_html(now):
-    """Banner for the weekly restore test (bin/restic_restore_test.py)."""
+def _weekly_html(path, now, name, never, describe):
+    """Banner for a weekly job that logs ts/status/error rows to a CSV."""
     rows = []
-    if RESTORE_CSV.exists():
-        with open(RESTORE_CSV, newline='') as f:
+    if path.exists():
+        with open(path, newline='') as f:
             rows = list(csv.DictReader(f))
     if not rows:
-        return '<div class="banner warn"><b>Restore never tested</b></div>'
+        return f'<div class="banner warn"><b>{never}</b></div>'
     last = rows[-1]
     when = datetime.fromisoformat(last['ts'])
     if last['status'] != 'ok':
-        level, msg, sub = 'bad', 'Restore test FAILED', html.escape(last['error'][:220])
+        level, msg, sub = 'bad', f'{name} FAILED', html.escape(last['error'][:220])
     else:
         overdue = (now - when).days > 8
-        level, msg = ('warn', 'Restore test overdue') if overdue else ('good', 'Restore test passed')
-        sub = f'{_int(last["files"])} sample files, {_mb(_int(last["bytes"]))}, snapshot {html.escape(last["snapshot"])}'
+        level, msg = ('warn', f'{name} overdue') if overdue else ('good', f'{name} passed')
+        sub = describe(last)
     return (f'<div class="banner {level}"><b>{msg}</b><span>{_ago(when, now)} ({when:%a %b %-d}) · '
-            f'{sub} · run on this Pi</span></div>')
+            f'{sub}</span></div>')
+
+
+def _restore_html(now):
+    """bin/restic_restore_test.py"""
+    return _weekly_html(RESTORE_CSV, now, 'Restore test', 'Restore never tested', lambda r: (
+        f'{_int(r["files"])} sample files, {_mb(_int(r["bytes"]))}, '
+        f'snapshot {html.escape(r["snapshot"])} · run on this Pi'))
+
+
+def _check_html(now):
+    """bin/restic_check.py"""
+    return _weekly_html(CHECK_CSV, now, 'Integrity check', 'Integrity never checked', lambda r: (
+        f'repository structure and a random {html.escape(r["subset"])} of the data, {_int(r["duration_s"])}s'))
 
 
 def _summary_html(rows, repo_now, detail, est_now):
@@ -327,6 +341,7 @@ details summary{{cursor:pointer;list-style:none}}summary.sm{{color:var(--mut);fo
 <h1>Pi backup → Cloudflare R2</h1>
 {summary}
 {_restore_html(datetime.now())}
+{_check_html(datetime.now())}
 <h2>What's in the latest backup</h2>
 {contents}
 <h2>Recent runs — what changed</h2>

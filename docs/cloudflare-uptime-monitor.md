@@ -128,6 +128,15 @@ To verify data is landing in KV: **Workers & Pages → KV → blackberry-uptime-
 
 ---
 
+## Alerts
+
+The worker sends an ntfy push when the Pi has not answered for 15 minutes, and
+another when it answers again. It needs a secret named `NTFY_TOPIC` (Worker →
+Settings → Variables), matching `NTFY_TOPIC` in `secrets.conf`. A connection that
+flaps (up for a moment within each 15 minutes) does not trigger an alert.
+
+---
+
 ## Architecture Notes
 
 ### KV Storage

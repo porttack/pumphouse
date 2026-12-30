@@ -5,6 +5,7 @@
 // stores results in KV, and serves a visual dashboard at /internet.
 //
 // Required KV bindings:  UPTIME_LOG, UPTIME_CURRENT
+// Secret:                NTFY_TOPIC (push alert when the Pi stops answering)
 //
 // Cron trigger: set in Workers dashboard under Triggers
 //   Every 1 min: * * * * *
@@ -21,6 +22,9 @@ const KV_TTL_SECONDS = 60 * 60 * 24 * 28;
 
 // Outages shorter than this are suppressed — likely web service restarts, not real outages
 const MIN_OUTAGE_MS = 2 * 60 * 1000;
+
+// Push an alert once the Pi has been unreachable this long
+const ALERT_AFTER_MS = 15 * 60 * 1000;
 
 // ─── Entry Point ─────────────────────────────────────────────────────────────
 
@@ -71,6 +75,50 @@ async function recordStatus(env) {
     const key = `log:${ts}`;
     await env.UPTIME_LOG.put(key, entry, { expirationTtl: KV_TTL_SECONDS });
     await env.UPTIME_CURRENT.put('latest', entry);
+  }
+
+  // When the state is unchanged, last.ts is when the current state began
+  await alertIfNeeded(env, !last || last.up !== up ? { ts, up } : last);
+}
+
+// ─── Alerts ───────────────────────────────────────────────────────────────────
+
+// One push when an outage passes ALERT_AFTER_MS, and one when it ends.
+// 'alerted' holds the outage start; it only changes if ntfy accepts the message,
+// so a failed send is retried on the next run.
+async function alertIfNeeded(env, state) {
+  if (!env.NTFY_TOPIC) return;
+  const alerted = await env.UPTIME_CURRENT.get('alerted');
+  if (!state.up && !alerted) {
+    if (Date.now() - new Date(state.ts).getTime() < ALERT_AFTER_MS) return;
+    const sent = await notify(env, 'Pumphouse Pi is unreachable',
+      `No answer since ${formatDateTime(state.ts)}. Power, internet or the Pi itself.`,
+      'high', 'rotating_light');
+    if (sent) await env.UPTIME_CURRENT.put('alerted', state.ts);
+  } else if (state.up && alerted) {
+    const sent = await notify(env, 'Pumphouse Pi is back',
+      `Answering again. The outage began ${formatDateTime(alerted)}.`,
+      'default', 'white_check_mark');
+    if (sent) await env.UPTIME_CURRENT.delete('alerted');
+  }
+}
+
+async function notify(env, title, message, priority, tags) {
+  try {
+    const res = await fetch(`https://ntfy.sh/${env.NTFY_TOPIC}`, {
+      method: 'POST',
+      headers: {
+        Title: title, Priority: priority, Tags: tags,
+        Click: 'https://onblackberryhill.com/internet',
+      },
+      body: message,
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) console.log(`ntfy rejected the alert: HTTP ${res.status}`);
+    return res.ok;
+  } catch (e) {
+    console.log(`ntfy failed: ${e}`);
+    return false;
   }
 }
 

@@ -19,11 +19,15 @@ Continuous monitoring of Pi system vitals to diagnose unexpected reboots and sys
 - **Disk usage**: Root filesystem percentage
 - **Uptime**: Time since last boot
 - **Busiest process**: name and CPU share over a 2-second sample (100% = one core). Arguments are not recorded
+- **Written**: total KB ever written to the root filesystem (daily differences give the write rate)
+- **Errors**: storage-related kernel messages since boot
+
+The `/health` page (login required) charts this log.
 
 ### Log format
 
 ```
-[YYYY-MM-DD HH:MM:SS] Temp=XX.X'C | Throttled=throttled=0xN | Mem=Total:X.XGi Used:X.XGi Free:XMi Available:X.XGi | Load=X.XX, X.XX, X.XX | Disk=Used:XG/XG (XX%) | Uptime=up X hours, X minutes | Top=name X.X%
+[YYYY-MM-DD HH:MM:SS] Temp=XX.X'C | Throttled=throttled=0xN | Mem=Total:X.XGi Used:X.XGi Free:XMi Available:X.XGi | Load=X.XX, X.XX, X.XX | Disk=Used:XG/XG (XX%) | Uptime=up X hours, X minutes | Top=name X.X% | Written=N | Errors=N
 ```
 
 ### Alerts

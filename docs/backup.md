@@ -43,6 +43,9 @@ Run this monthly or before any significant system changes.
 deletes them, logs to `~/.local/share/pumphouse/restore_test.csv` (shown on
 `/backup`) and sends an ntfy push on failure.
 
+`bin/restic_check.py` runs on Tuesdays at 05:00: `restic check` plus a download
+of a random 5% of the data (`restic_check.csv`, also on `/backup`).
+
 It uses the Pi's own password, so also keep the restic password and R2 keys in a
 password manager, and try a restore from another computer now and then.
 

@@ -36,11 +36,16 @@ TOP=$(top -b -c -w 512 -d 2 -n 2 | awk '
         print name " " $9 "%"; exit
     }')
 
+# Total ever written to the card's root filesystem (KB), and storage trouble the
+# kernel has reported since boot
+WRITTEN=$(cat /sys/fs/ext4/mmcblk0p2/lifetime_write_kbytes 2>/dev/null)
+ERRORS=$(journalctl -k -b -q --no-pager 2>/dev/null | grep -ciE 'I/O error|EXT4-fs (error|warning)|mmc[0-9a-z]*:.*(error|timeout)|read-only filesystem|Remounting filesystem read-only')
+
 # Status from the previous sample, read before this one is appended
 PREVIOUS=$(tail -n 20 "$LOG_FILE" 2>/dev/null | grep -o 'Throttled=throttled=0x[0-9a-fA-F]*' | tail -n 1 | grep -o '0x.*')
 
 # Log everything
-echo "[$DATE] Temp=$TEMP | Throttled=$THROTTLED | Mem=$MEM_INFO | Load=$LOAD | Disk=$DISK | Uptime=$UPTIME | Top=$TOP" >> "$LOG_FILE"
+echo "[$DATE] Temp=$TEMP | Throttled=$THROTTLED | Mem=$MEM_INFO | Load=$LOAD | Disk=$DISK | Uptime=$UPTIME | Top=$TOP | Written=$WRITTEN | Errors=$ERRORS" >> "$LOG_FILE"
 
 # Bits 0-3 are what is happening now; bits 16-19 stay set until reboot. Warn while
 # something is active, or once when the status changes to a new non-zero value.
