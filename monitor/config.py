@@ -139,6 +139,12 @@ SECONDS_PER_GALLON = 10 / 0.14   # 10 seconds = 0.14 gallons
 # bypass run of known gallons with a trustworthy before/after ppm reading
 # (titration test kit ideally, not strips, given the ±5-10ppm noise floor).
 #
+# Loss from time alone (chlorine reacting/breaking down in stored water), on top of
+# the mixing model. Owner's estimate 2027-01-01 (1-2%/day), not measured; a jar test
+# would pin it down. Applies only from CHLORINE_DECAY_START_TS so history is unchanged.
+CHLORINE_DECAY_PER_DAY = 0.015
+CHLORINE_DECAY_START_TS = '2027-01-01T13:00:00'
+
 # Partial recalibration 2026-10-04: maintenance reported the tank water smelling
 # off at 2026-09-28 ~12:00, right when a 4-day stretch of intermittent bypass use
 # (9/24-9/28) was ending. Replaying the model from the CHLORINE_ANCHOR_PPM anchor

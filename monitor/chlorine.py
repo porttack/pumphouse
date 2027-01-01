@@ -34,6 +34,8 @@ from monitor.config import (
     CHLORINE_DOSE_TARGET_PPM_ALT,
     CHLORINE_ANCHOR_PPM,
     CHLORINE_ANCHOR_TS,
+    CHLORINE_DECAY_PER_DAY,
+    CHLORINE_DECAY_START_TS,
     DATA_DIR,
 )
 from monitor.bypass_calibration import get_calibrated_bypass_gpm
@@ -63,6 +65,13 @@ def blend_ppm(ppm: float, gallons: float, tank_gallons: float, c_in: float) -> f
     return c_in + (ppm - c_in) * math.exp(-gallons / tank_gallons)
 
 
+def time_decay(ppm: float, start_unix: float, end_unix: float) -> float:
+    """Apply the flow-independent daily loss over (start, end]."""
+    start_unix = max(start_unix, datetime.fromisoformat(CHLORINE_DECAY_START_TS).timestamp())
+    days = max(0.0, end_unix - start_unix) / 86400.0
+    return ppm * (1.0 - CHLORINE_DECAY_PER_DAY) ** days
+
+
 def update_chlorine_ppm_estimate(dosatron_gallons: float, bypass_flowing_seconds: float,
                                   tank_gallons: 'float | None') -> None:
     """Advance and persist the ppm estimate by one snapshot's worth of
@@ -79,7 +88,8 @@ def update_chlorine_ppm_estimate(dosatron_gallons: float, bypass_flowing_seconds
     change during a day with zero house usage)."""
     if not tank_gallons:
         return
-    ppm, _ = read_chlorine_ppm_state()
+    ppm, state_ts = read_chlorine_ppm_state()
+    ppm = time_decay(ppm, state_ts, datetime.now().timestamp())
     ppm = blend_ppm(ppm, dosatron_gallons, tank_gallons, CHLORINE_STEADY_STATE_PPM)
     bypass_gallons = bypass_flowing_seconds / 60.0 * flow_gpm() if bypass_flowing_seconds else 0.0
     ppm = blend_ppm(ppm, bypass_gallons * CHLORINE_BYPASS_DEMAND_MULTIPLIER, tank_gallons, 0.0)
@@ -278,6 +288,7 @@ def ppm_series_by_day(snapshots_csv: 'str | None' = None) -> dict:
                         if s > unix:
                             break
                         byp_s += max(0.0, min(e, unix) - max(s, prev_unix)) * (w[0] if w else 1.0)
+                    ppm = time_decay(ppm, prev_unix, unix)
                     # Pours land before this window's mixing, so the water that
                     # moved during the window dilutes them like anything else.
                     while a_i < len(additions) and additions[a_i][0] <= unix:
@@ -419,6 +430,7 @@ def record_addition(floz: float, percent: 'float | None' = None,
     if when < now:
         elapsed_gal = _throughput_gallons_since(when.timestamp(), now.timestamp())
         bump *= math.exp(-elapsed_gal / tank_gallons)
+        bump = time_decay(bump, when.timestamp(), now.timestamp())
 
     # Re-read immediately before mutating: the snapshot updater owns this same
     # file and a stale in-memory copy is exactly how the relay_state bug happened.
