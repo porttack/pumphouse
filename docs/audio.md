@@ -170,3 +170,16 @@ If `~/.asoundrc` uses `hw:3,0` (hardcoded number) instead of `hw:CARD=Device,DEV
 **Double log lines in `detections.log`**
 
 Expected when starting manually with stdout redirected to the same log file — the FileHandler and the redirected stdout both write there. No impact on function. Not an issue when running under systemd (stdout goes to journal only).
+
+---
+
+## Valve Sound Check
+
+The listener also watches the three valve relays (and the float switch, which is
+wired to the supply valve) and listens for each valve's motor when it is told to
+move (`monitor/valve_sound.py`). A silent **opening** marks the valve unhealthy on
+`/health`; the next opening that is heard marks it healthy again. A silent closing
+is ignored, because water noise often covers it.
+
+Results are in `dosatron/valve_tests.jsonl`, with the audio of the last 60 tests
+in `dosatron/valve_clips/`.

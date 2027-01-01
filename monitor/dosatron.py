@@ -30,6 +30,8 @@ from datetime import datetime
 
 import numpy as np
 
+from monitor.valve_sound import ValveWatcher
+
 # ── audio ──────────────────────────────────────────────────────────────────────
 SAMPLE_RATE      = 44100
 CHANNELS         = 1
@@ -1262,6 +1264,8 @@ def listen(cli_threshold: int):
     signal_counter    = 0
     last_signal_state: str | None = None
 
+    valve_watch = ValveWatcher(log=log)   # listens for each valve's motor
+
     # flow recorder (bypass mode)
     flow_rec              = FlowRecorder()
     flow_min_rms, flow_ratio = _read_flow_config(DEFAULT_FLOW_THRESHOLD, DEFAULT_FLOW_RATIO)
@@ -1362,6 +1366,11 @@ def listen(cli_threshold: int):
                                 cycle_rec.on_pressure_high(ts_dt, log)
                         elif new_state == "LOW":
                             cycle_rec.on_pressure_low(ts_dt, log)
+
+            try:
+                valve_watch.feed(raw)
+            except Exception:
+                log.exception("Valve sound check failed")
 
             # ── cycle recording (normal mode) ──────────────────────────────
             pre_roll.append(raw)

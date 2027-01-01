@@ -5,6 +5,7 @@ Current state of the Pi plus trends from system_health.log, which
 system_health_monitor.sh appends to every 5 minutes. It runs on the Pi, so it is
 for diagnosis; the Cloudflare worker is what reports that the Pi is down.
 """
+import csv
 import html
 import re
 import shutil
@@ -14,6 +15,7 @@ from pathlib import Path
 
 from flask import Blueprint, Response
 
+from monitor import valve_sound, valves
 from monitor.passkeys import requires_auth
 
 health_bp = Blueprint('health', __name__)
@@ -165,7 +167,33 @@ def read_samples(since):
         return parse(f.read().decode('utf-8', 'replace').splitlines(), since)
 
 
-def render(now, state, samples):
+SOUND = {'healthy': ('good', '✓ Healthy'), 'unhealthy': ('bad', '✗ Unhealthy'),
+         'untested': ('note', 'Not tested yet')}
+
+
+def sound_cell(results, key):
+    status, last = valve_sound.health(results, key)
+    css, label = SOUND[status]
+    if not last:
+        return f'<td class="{css}">{label}</td>'
+    heard = 'motor heard' if last['result'] == 'heard' else 'no motor sound'
+    return (f'<td class="{css}">{label}<div class="note">{heard} on {html.escape(last["action"])}, '
+            f'{datetime.fromisoformat(last["ts"]):%b %-d %-I:%M %p}</div></td>')
+
+
+def valve_table(items, results=()):
+    rows = ''.join(
+        f'<tr><td>{html.escape(v["name"])}<div class="note">{html.escape(v["basis"])}</div></td>'
+        f'<td>{v["installed"]:%b %-d, %Y}</td><td class="n">≈ {v["count"]:,}</td>'
+        f'{sound_cell(results, v["key"])}</tr>' for v in items)
+    return ('<div class="card"><table><tr><th>Valve</th><th>Installed</th><th>Times opened</th><th>Sound check</th></tr>'
+            f'{rows or "<tr><td colspan=4>Could not read the logs</td></tr>"}</table>'
+            '<p class="note">All three are normally closed. Counts up to Jan 1, 2027 are estimates; '
+            'later openings are counted from the logs. The pumphouse mic listens for the motor each '
+            'time a valve is told to move; a silent opening marks it unhealthy.</p></div>')
+
+
+def render(now, state, samples, valve_items=(), valve_results=()):
     day_start, month_start = now - timedelta(hours=24), now - timedelta(days=30)
     day = [s for s in samples if s['ts'] >= day_start]
     errors = next((s['errors'] for s in reversed(samples) if s['errors'] is not None), None)
@@ -178,6 +206,8 @@ def render(now, state, samples):
         problems.append('disk nearly full')
     if not samples or now - samples[-1]['ts'] > timedelta(minutes=15):
         problems.append('health log has stopped updating')
+    problems += [f'{v["name"]} made no sound when opened' for v in valve_items
+                 if valve_sound.health(valve_results, v['key'])[0] == 'unhealthy']
     banner = (f'<div class="banner bad"><b>⚠ Needs attention</b><span>{html.escape("; ".join(problems))}</span></div>'
               if problems else '<div class="banner good"><b>✓ Healthy</b><span>nothing wrong right now</span></div>')
 
@@ -243,6 +273,8 @@ th{{color:var(--mut)}}td.n{{text-align:right;font-variant-numeric:tabular-nums}}
 <h1>Pi health</h1>
 {banner}
 <div class="tiles">{tiles}</div>
+<h2>Electric valves</h2>
+{valve_table(valve_items, valve_results)}
 <h2>Last 24 hours</h2>
 {charts(day_start, timedelta(minutes=5), 288, '%-I %p', day)}
 <h2>Last 7 days (highest reading each 15 minutes)</h2>
@@ -264,5 +296,10 @@ th{{color:var(--mut)}}td.n{{text-align:right;font-variant-numeric:tabular-nums}}
 @requires_auth
 def health_page():
     now = datetime.now()
-    return Response(render(now, current_state(), read_samples(now - timedelta(days=30))),
+    try:
+        valve_items = valves.summary()
+    except (OSError, KeyError, ValueError, csv.Error):
+        valve_items = []        # a bad log file must not take the health page down
+    return Response(render(now, current_state(), read_samples(now - timedelta(days=30)), valve_items,
+                           valve_sound.read_results()),
                     mimetype='text/html')
