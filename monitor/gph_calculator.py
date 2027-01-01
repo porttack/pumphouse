@@ -77,9 +77,13 @@ def calculate_gph_from_snapshots(
                     continue
 
             if ts >= cutoff_time:
+                try:
+                    gallons = float(row['tank_gallons'])
+                except (TypeError, ValueError):
+                    continue    # blank when the tank reading failed
                 recent_rows.append({
                     'timestamp': ts,
-                    'tank_gallons': float(row['tank_gallons']),
+                    'tank_gallons': gallons,
                     'relay': row.get('relay_supply_override', 'OFF')
                 })
 
@@ -188,7 +192,8 @@ def get_cached_gph(
         try:
             with open(cache_file, 'r') as f:
                 reader = csv.DictReader(f)
-                rows = list(reader)
+                # Failed calculations used to be saved with a blank timestamp
+                rows = [r for r in reader if r.get('timestamp')]
 
                 if rows:
                     last_row = rows[-1]
@@ -210,7 +215,9 @@ def get_cached_gph(
     # Cache miss or stale - recalculate
     metrics = calculate_gph_from_snapshots(snapshots_file)
 
-    # Write to cache
+    # Write to cache (but never save a failed or empty calculation)
+    if not metrics['last_updated']:
+        return metrics
     try:
         # Initialize cache file if it doesn't exist
         if not os.path.exists(cache_file):
@@ -225,7 +232,7 @@ def get_cached_gph(
         with open(cache_file, 'a', newline='') as f:
             writer = csv.writer(f)
             writer.writerow([
-                metrics['last_updated'].strftime('%Y-%m-%d %H:%M:%S.%f')[:-3] if metrics['last_updated'] else '',
+                metrics['last_updated'].strftime('%Y-%m-%d %H:%M:%S.%f')[:-3],
                 metrics['slow_fill_gph'] if metrics['slow_fill_gph'] is not None else '',
                 metrics['fast_fill_gph'] if metrics['fast_fill_gph'] is not None else '',
                 metrics['slow_fill_samples'],

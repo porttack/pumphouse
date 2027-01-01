@@ -34,6 +34,12 @@ Tap the **Play** button in Scriptable to run the script. You should see a previe
 
 The widget will now show your tank status and refresh approximately every 5 minutes.
 
+## Large widget (with reservations calendar)
+
+Add a **Large** Scriptable widget and pick the same script. It shows the tank image plus this week and the next five. A green bar marks a booking made in the last 3 days; a red X marks nights canceled in the last 3 days that haven't been rebooked.
+
+The calendar shows when the house is empty, so it needs a key. Copy the script from the dashboard's **iPhone Widget Setup** page (`/scriptable`), which fills it in. To revoke the key, delete `~/.local/share/pumphouse/widget_key`, restart `pumphouse-web`, and copy the script again.
+
 ## Notes
 
 - **Refresh rate**: The script requests a 5-minute refresh, but iOS throttles widget updates based on battery level, usage patterns, and system load. In practice, expect updates every 5-15 minutes.

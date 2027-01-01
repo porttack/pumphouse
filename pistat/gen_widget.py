@@ -55,6 +55,13 @@ def main() -> None:
         sys.exit(f"error: expected exactly one `const BASE = \"...\";` line in "
                  f"{TEMPLATE}, found {n}")
 
+    sys.path.insert(0, str(HERE.parent))
+    from monitor.epaper_calendar import widget_key
+    result, n = re.subn(r'^const CALENDAR_KEY = ".*";$',
+                        f'const CALENDAR_KEY = "{widget_key()}";', result, flags=re.MULTILINE)
+    if n != 1:
+        sys.exit(f"error: expected exactly one `const CALENDAR_KEY` line in {TEMPLATE}, found {n}")
+
     if out_arg == '-':
         sys.stdout.write(result)
         return

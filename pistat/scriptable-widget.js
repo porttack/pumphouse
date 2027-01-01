@@ -1,7 +1,8 @@
 // Pumphouse Tank Status - Scriptable Widget for iPhone
 //
-// Shows the e-paper tank status image as a Medium iPhone widget, with tappable
-// zones mapped to the regions of the e-paper JPG:
+// Shows the e-paper tank status image as a Medium or Large iPhone widget. Large
+// adds a reservations calendar below the same image (tapping the calendar opens
+// the owner dashboard). Tappable zones are mapped to the regions of the JPG:
 //
 //   ┌─────────────────────────────────────────────┐
 //   │  1,234 gal        available        87%       │  header
@@ -30,7 +31,7 @@
 //   1. Install "Scriptable" from the App Store (free)
 //   2. Open Scriptable, tap "+", paste this file
 //   3. Rename the script (the toggle deep-link uses its name automatically)
-//   4. Long-press home screen → "+" → Scriptable → add a Medium widget
+//   4. Long-press home screen → "+" → Scriptable → add a Medium or Large widget
 //   5. Long-press the widget → "Edit Widget" → choose this script
 
 // Everything (image fetch + tap-zone pages) goes through one host. The server
@@ -42,6 +43,10 @@
 //   - /water shows the full owner view once you've signed in with your passkey
 //   - /dashboard needs your passkey (a session lasts weeks per hostname)
 const BASE = "https://onblackberryhill.com";
+
+// Unlocks the Large widget's calendar image. Filled in by /scriptable; keep it
+// private, and don't commit a copy that has it.
+const CALENDAR_KEY = "";
 
 const URL_WATER   = `${BASE}/water`;
 const URL_WEATHER = `${BASE}/weather`;
@@ -77,9 +82,12 @@ if (args.queryParameters && args.queryParameters.toggle) {
 
 async function buildWidget() {
   const hours = readHours();
+  // Running inside the app (not on the home screen) previews the Large version.
+  const large = config.runsInWidget ? config.widgetFamily === "large" : true;
 
   const bucket = Math.floor(Date.now() / 300000);   // new URL every 5 min -> CDN can cache within a bucket
-  const imgUrl = `${BASE}/api/epaper.jpg?tenant=no&scale=4&hours=${hours}&_t=${bucket}`;
+  const imgUrl = `${BASE}/api/epaper.jpg?tenant=no&scale=4&hours=${hours}&_t=${bucket}`
+    + (large ? `&size=large&key=${encodeURIComponent(CALENDAR_KEY)}` : "");
   const toggleUrl =
     `scriptable:///run/${encodeURIComponent(Script.name())}?toggle=1`;
 
@@ -88,7 +96,7 @@ async function buildWidget() {
   widget.url = URL_OWNER;   // fallback for any gap / dead area
 
   // ── Fetch image, fall back to cache ───────────────────────────────────────
-  const cachePath = fm.joinPath(fm.documentsDirectory(), "water_system_cache.jpg");
+  const cachePath = fm.joinPath(fm.documentsDirectory(), large ? "water_system_large_cache.jpg" : "water_system_cache.jpg");
   let image = null;
   let isError = false;
   try {
@@ -108,7 +116,7 @@ async function buildWidget() {
     let t = widget.addText("Unable to load water system data");
     t.textColor = Color.white();
     t.font = Font.systemFont(12);
-    finish(widget);
+    finish(widget, large);
     return;
   }
 
@@ -131,6 +139,7 @@ async function buildWidget() {
   const H_HEADER = 36;   // ~23% — gallons / percent row
   const H_GRAPH  = 92;   // ~59% — camera + chart
   const H_XAXIS  = 27;   // ~18% — "3d ago" / timestamp row
+  const H_CALENDAR = 183;  // Large only: reservations calendar
 
   const addZone = (row, w, h, url) => {
     const cell = row.addStack();
@@ -161,12 +170,17 @@ async function buildWidget() {
   addZone(xaxis, 140, H_XAXIS, toggleUrl);       // "3d ago" / "6h ago"
   xaxis.addSpacer();                             // timestamp — dead → owner
 
-  finish(widget);
+  // Large only: filler under the top image so its zones stay at the top.
+  if (large) addZone(col.addStack(), W, H_CALENDAR, URL_OWNER);
+
+  finish(widget, large);
 }
 
-function finish(widget) {
+function finish(widget, large) {
   widget.refreshAfterDate = new Date(Date.now() + 5 * 60 * 1000);
   Script.setWidget(widget);
   Script.complete();
-  if (!config.runsInWidget) { widget.presentMedium(); }
+  if (!config.runsInWidget) {
+    if (large) widget.presentLarge(); else widget.presentMedium();
+  }
 }

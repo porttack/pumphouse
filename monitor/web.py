@@ -10,6 +10,7 @@ from monitor.history import iter_history
 import csv
 import json
 import argparse
+import hmac
 import io
 import threading
 import time as _time
@@ -1983,10 +1984,19 @@ def epaper_jpg():
     Color JPEG version of the e-paper display at 4× resolution (1000×488).
     Uses a live timelapse or RTSP frame as the graph background.
 
-    Query params: same as /api/epaper.bmp plus scale (default 4).
+    Query params: same as /api/epaper.bmp plus scale (default 4), and
+    size=large&key=... for the reservations-calendar version.
     """
     from monitor.epaper_jpg import render_epaper_jpg
-    from monitor.passkeys import full_access
+    from monitor.passkeys import full_access, is_authed
+    large = request.args.get('size') == 'large'
+    if large:
+        # The calendar shows upcoming empty nights, so unlike the rest of this
+        # URL it needs the widget key or an owner login.
+        from monitor.epaper_calendar import add_calendar, widget_key
+        key_ok = hmac.compare_digest(request.args.get('key', '').encode(), widget_key().encode())
+        if not (key_ok or is_authed()):
+            return Response('widget key or login required', 403)
     # The car photo needs the same access as /api/ring.jpg; this URL is otherwise open.
     show_cars = (request.args.get('tenant') == 'no' and request.args.get('public') != 'yes'
                  and full_access())
@@ -2001,12 +2011,24 @@ def epaper_jpg():
         use_estimate=(request.args.get('est') == '1'),
         min_range_pct=request.args.get('minrange', type=float),
     )
+    if large:
+        buf = add_calendar(buf)
     from flask import Response as _Resp
     resp = _Resp(buf.read(), mimetype='image/jpeg')
     resp.headers['Content-Disposition'] = 'inline; filename="epaper.jpg"'
     resp.headers['Cache-Control'] = 'public, max-age=600, stale-if-error=172800'
-    if show_cars:
+    if show_cars or large:
         resp.headers['Cache-Control'] = 'private, no-store'
+    return resp
+
+
+@app.route('/api/calendar.jpg')
+@requires_auth(page=False)
+def calendar_jpg():
+    """Small reservations calendar shown at the top of the dashboard."""
+    from monitor.epaper_calendar import calendar_jpeg
+    resp = Response(calendar_jpeg().read(), mimetype='image/jpeg')
+    resp.headers['Cache-Control'] = 'private, no-store'
     return resp
 
 
@@ -2036,6 +2058,13 @@ def scriptable_widget():
                        f'const BASE = "{base}";', template, flags=_re.MULTILINE)
     if n != 1:
         return Response('Could not substitute BASE in widget template '
+                        f'(matched {n} lines)', 500)
+
+    from monitor.epaper_calendar import widget_key
+    code, n = _re.subn(r'^const CALENDAR_KEY = ".*";$',
+                       f'const CALENDAR_KEY = "{widget_key()}";', code, flags=_re.MULTILINE)
+    if n != 1:
+        return Response('Could not substitute CALENDAR_KEY in widget template '
                         f'(matched {n} lines)', 500)
 
     page = """<!doctype html>
@@ -2069,7 +2098,7 @@ def scriptable_widget():
     <li>Tap <b>Copy script</b> above.</li>
     <li>Open <b>Scriptable</b> &rarr; <b>+</b> (new script).</li>
     <li>Paste, then rename the script (long-press the title).</li>
-    <li>Add a Medium Scriptable widget to your home screen and pick it.</li>
+    <li>Add a Medium or Large Scriptable widget to your home screen and pick it. Large adds the reservations calendar.</li>
   </ol>
   <textarea id="code" readonly spellcheck="false" autocapitalize="off"
             autocorrect="off">{{ code }}</textarea>

@@ -222,15 +222,16 @@
             color: #000;
             font-weight: bold;
         }
-        /* Image row — mobile: stack vertically, sunset hidden */
+        /* Image row — mobile: stack vertically */
         #epaper-img  { width: 100%; max-width: 500px; height: auto; border-radius: 3px; display: block; }
-        #sunset-snap { border-radius: 3px; display: none; }
+        #cal-link    { width: 100%; max-width: 500px; display: block; }
+        #cal-snap    { width: 100%; height: auto; border-radius: 3px; display: block; }
         #ring-link   { width: 100%; display: block; flex-shrink: 0; }
         #ring-snap   { width: 100%; height: auto; border-radius: 3px; display: block; }
         /* Desktop (≥800 px): all three images share a computed height so they fill the row */
         @media (min-width: 800px) {
-            #epaper-link, #ring-link { width: auto !important; max-width: none !important; }
-            #epaper-img, #sunset-snap, #ring-snap {
+            #epaper-link, #cal-link, #ring-link { width: auto !important; max-width: none !important; }
+            #epaper-img, #cal-snap, #ring-snap {
                 display: block !important;
                 height: var(--row-h, 220px);
                 width: auto;
@@ -326,6 +327,7 @@
         <div style="margin: 0 0 12px 0;">
             <a class="time-btn" href="/health">System Health</a>
             <a class="time-btn" href="/backup">Backups</a>
+            <a class="time-btn" href="/scriptable">iPhone Widget Setup</a>
         </div>
         {% endif %}
         {% if pending_updates and (pending_updates.total or pending_updates.reboot_required) %}
@@ -343,7 +345,7 @@
             }, 30000);
         </script>
 
-        <!-- E-paper display + sunset snapshot + Ring camera -->
+        <!-- E-paper display + reservations calendar + Ring camera -->
         <div class="section" style="padding: 12px;">
             {% if tank_data.status != 'success' or tank_data.depth is none %}
             <div class="error" style="margin-bottom: 10px;">
@@ -356,9 +358,9 @@
                     <img id="epaper-img" src="/api/epaper.jpg?tenant=no&hours={{ hours }}&_t={{ epaper_cache_bust }}"
                          alt="E-paper display">
                 </a>
-                <a id="sunset-link" href="/timelapse?today" style="flex-shrink:0; display:block;">
-                    <img id="sunset-snap" src="/timelapse/latest.jpg" alt="Most recent sunset"
-                         onerror="document.getElementById('sunset-link').style.display='none'">
+                <a id="cal-link" href="#availability" style="flex-shrink:0; display:block;">
+                    <img id="cal-snap" src="/api/calendar.jpg?_t={{ epaper_cache_bust }}" alt="Reservations for the next six weeks"
+                         onerror="document.getElementById('cal-link').style.display='none'">
                 </a>
                 {% if show_ring %}
                 <a id="ring-link" href="/ring-snapshot" target="_blank" style="flex-shrink:0; display:block;">
@@ -1131,7 +1133,7 @@
 
         {% if calendar_months %}
         <div class="section">
-            <h2>AVAILABILITY — NEXT 18 MONTHS</h2>
+            <h2 id="availability">AVAILABILITY — NEXT 18 MONTHS</h2>
             <div class="cal-legend">
                 <span><span class="cal-swatch" style="background:#4a1422; border:1px solid #e87090;"></span>Airbnb</span>
                 <span><span class="cal-swatch" style="background:#00312e; border:1px solid #40c8a8;"></span>Vrbo</span>
@@ -1270,7 +1272,7 @@
             // Build spec list; filter out elements absent from DOM (e.g. ring when !show_ring)
             var specs = [
                 { img: document.getElementById('epaper-img'),  link: document.getElementById('epaper-link')  },
-                { img: document.getElementById('sunset-snap'), link: document.getElementById('sunset-link') },
+                { img: document.getElementById('cal-snap'),    link: document.getElementById('cal-link')    },
                 { img: document.getElementById('ring-snap'),   link: document.getElementById('ring-link')   },
             ].filter(function(s) { return s.img && s.link; });
             if (!row || !specs.length) return;
